@@ -96,7 +96,7 @@ const built = createCanvasServer({
   elicitation: STDIO,
   ...(files ? { fileLink: files.link } : {}),
   secrets: [MCP_PASSWORD, CLUSTER_SECRET, TOTP_SECRET],
-  missingTokenHelp: 'Add it to the .env file in your settings folder. On Windows, the free Canvas MCP Installer Assistant can set it up for you: https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/',
+  missingTokenHelp: 'Add it to the .env file in your settings folder. On Windows and Mac, the Canvas MCP Installer Assistant can set it up for you: https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/',
 });
 const { server, registry, cfg, tokenWatch } = built;
 const log = built.log;

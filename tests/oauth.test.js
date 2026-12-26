@@ -451,3 +451,21 @@ test('a flood of wrong tries never hides a real sign-in', () => {
     assert.deepEqual(shown.map((l) => l.at), shown.map((l) => l.at).sort().reverse(), 'newest first');
   } finally { s.cleanup(); }
 });
+
+test('a sign-in ends when it should, and belongs to one app', async () => {
+  const { auth, clock, register, approve, codeFrom, signIn, cleanup } = setup();
+  try {
+    const app = register({ client_name: 'Claude', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] });
+    const other = register({ client_name: 'Other', redirect_uris: ['https://other.example/back'] });
+    const late = codeFrom(approve(app));
+    assert.equal(await auth.provider.challengeForAuthorizationCode(app, late), 'challenge');
+    await assert.rejects(auth.provider.exchangeAuthorizationCode(other, late), /Invalid/, 'another app\'s code');
+    clock.now += 11 * 60000;
+    await assert.rejects(auth.provider.exchangeAuthorizationCode(app, late), /expired|Invalid/, 'an old code');
+    const tokens = await signIn(app);
+    await assert.rejects(auth.provider.exchangeRefreshToken(other, tokens.refresh_token), /Invalid/, 'another app\'s refresh token');
+    assert.equal((await auth.provider.verifyAccessToken(tokens.access_token)).clientId, app.client_id);
+    clock.now += (tokens.expires_in + 60) * 1000;
+    await assert.rejects(auth.provider.verifyAccessToken(tokens.access_token), /expired/i, 'an old access token');
+  } finally { cleanup(); }
+});

@@ -27,7 +27,7 @@ async function start(script, env, args = []) {
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(ROOT, script), ...args], {
     cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...cleanEnv(), CANVAS_API_TOKEN: 'test-token', CANVAS_BASE_URL: 'https://canvas.example.edu', CANVAS_MCP_PORT: String(port), ...env },
+    env: { ...cleanEnv(), CANVAS_API_TOKEN: 'test-token', CANVAS_BASE_URL: 'http://127.0.0.1:9', CANVAS_MCP_PORT: String(port), ...env },
   });
   let output = '';
   const result = await new Promise((resolve) => {
@@ -163,6 +163,7 @@ test('guessing the cluster secret gets locked out, and the real computers are no
     const seen = [];
     for (let i = 0; i < 25; i++) seen.push(await guess(`guess-${i}`, '10.9.0.2'));
     assert.equal(seen[0], 403);
+    assert.equal(await guess('y'.repeat(GOOD.CANVAS_MCP_CLUSTER_SECRET.length), '10.9.0.3'), 403, 'the right length is not enough');
     assert.equal(seen.at(-1), 429, `expected a lockout, got ${seen.join(' ')}`);
     assert.equal(await guess(GOOD.CANVAS_MCP_CLUSTER_SECRET, '10.9.0.1'), 200, 'another address is not affected');
   } finally {
@@ -417,4 +418,49 @@ test('the status answers while Canvas doesn\'t', { timeout: 40000 }, async () =>
     assert.equal(status.canvas_slow, true);
     assert.match(dashboardPage(status, 'x'), /isn't answering right now/);
   } finally { await s.stop(); stuck.closeAllConnections(); stuck.close(); }
+});
+
+test('a website open in your browser can\'t reach the server under a made-up name', { timeout: 40000 }, async () => {
+  const ask = (port, host) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port, path: '/healthz', headers: { Host: host } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+  });
+  const [home, online] = await Promise.all([start('index.js', {}), start('index.js', GOOD)]);
+  try {
+    assert.deepEqual([await ask(home.port, 'evil.example'), await ask(home.port, `localhost:${home.port}`)], [403, 200], 'this computer only');
+    assert.deepEqual([await ask(online.port, 'evil.example'), await ask(online.port, 'demo.example.dev')], [403, 200], 'with a public address');
+  } finally { await Promise.all([home.stop(), online.stop()]); }
+});
+
+test('a whole sign-in over HTTP: register, password, code, token, tools, and the wrong key along the way', { timeout: 40000 }, async () => {
+  const s = await start('index.js', GOOD);
+  try {
+    assert.ok(s.ready, s.output());
+    const back = 'https://claude.ai/api/mcp/auth_callback';
+    const call = (route, body, headers = {}) => new Promise((resolve, reject) => {
+      const json = headers['Content-Type'] === 'application/json';
+      const req = http.request({ host: '127.0.0.1', port: s.port, path: route, method: 'POST', headers: { Host: 'demo.example.dev', 'Content-Type': 'application/x-www-form-urlencoded', ...headers } }, (res) => {
+        let text = '';
+        res.on('data', (d) => { text += d; });
+        res.on('end', () => resolve({ status: res.statusCode, location: res.headers.location, text, json: () => JSON.parse(text) }));
+      });
+      req.on('error', reject);
+      req.end(json ? JSON.stringify(body) : new URLSearchParams(body).toString());
+    });
+    const JSON_ = { 'Content-Type': 'application/json' };
+    const app = (await call('/register', { client_name: 'Claude', redirect_uris: [back], token_endpoint_auth_method: 'none' }, JSON_)).json();
+    const verifier = crypto.randomBytes(32).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    const approve = (password) => call('/authorize/approve', { client_id: app.client_id, redirect_uri: back, code_challenge: challenge, state: 'st', password });
+    assert.equal((await approve('wrong')).location, undefined);
+    const to = new URL((await approve(GOOD.CANVAS_MCP_PASSWORD)).location);
+    assert.equal(to.searchParams.get('state'), 'st');
+    const swap = (code_verifier) => call('/token', { grant_type: 'authorization_code', client_id: app.client_id, redirect_uri: back, code: to.searchParams.get('code'), code_verifier });
+    assert.equal((await swap('x'.repeat(43))).status, 400, 'a stolen code is useless without the app\'s own key');
+    const again = new URL((await approve(GOOD.CANVAS_MCP_PASSWORD)).location);
+    to.search = again.search;
+    const { access_token } = (await swap(verifier)).json();
+    const tools = await call('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { ...JSON_, Accept: 'application/json, text/event-stream', Authorization: `Bearer ${access_token}` });
+    assert.equal(tools.status, 200, tools.text);
+    assert.match(tools.text, /list_courses/);
+  } finally { await s.stop(); }
 });

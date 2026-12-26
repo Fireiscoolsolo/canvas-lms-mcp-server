@@ -10,7 +10,7 @@ import { connect } from './fake-canvas.js';
 import { profileTable, START, END, PLACES as TABLE_PLACES } from '../../scripts/profile-table.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const PLACES = ['README.md', 'docs/index.html', 'package.json', 'server.json', 'mcpb/manifest.json', 'glama.json'];
+const PLACES = ['README.md', 'docs/index.html', 'docs/app/index.html', 'docs/download/index.html', 'package.json', 'server.json', 'mcpb/manifest.json', 'glama.json'];
 // An exact count: "237 tools" or "237 student tools". "About 50 tools" is left alone on purpose.
 const COUNT = /(?<!about )\b(\d{2,4}) (?:student )?tools\b/gi;
 // The profile table holds the smaller counts; it has its own check below.

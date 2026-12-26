@@ -251,7 +251,7 @@ test('HTTP with sign-in on: status page, cluster heartbeats and a health check t
   const port = await freePort();
   const child = spawn(process.execPath, [path.join(ROOT, 'index.js')], {
     cwd: dir,
-    env: { ...process.env, CANVAS_API_TOKEN: 'test-token', CANVAS_BASE_URL: 'https://canvas.example.edu', CANVAS_MCP_PORT: String(port), CANVAS_MCP_TRANSPORT: 'http', CANVAS_MCP_PUBLIC_URL: 'https://demo.example.dev', CANVAS_MCP_PASSWORD: 'a-long-test-password', CANVAS_MCP_CLUSTER_SECRET: 'cluster-secret-123', CANVAS_ALERTS_NTFY_TOPIC: '' },
+    env: { ...process.env, CANVAS_API_TOKEN: 'test-token', CANVAS_BASE_URL: 'http://127.0.0.1:9', CANVAS_MCP_PORT: String(port), CANVAS_MCP_TRANSPORT: 'http', CANVAS_MCP_PUBLIC_URL: 'https://demo.example.dev', CANVAS_MCP_PASSWORD: 'a-long-test-password', CANVAS_MCP_CLUSTER_SECRET: 'cluster-secret-123', CANVAS_ALERTS_NTFY_TOPIC: '' },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   let errText = '';
@@ -275,7 +275,7 @@ test('HTTP with sign-in on: status page, cluster heartbeats and a health check t
     assert.deepEqual(members.map((m) => m.state), ['active', 'standby']);
     assert.equal(members[1].hostname, 'laptop-2');
     const status = await jsonOf(await fetch(`http://127.0.0.1:${port}/internal/status`, { headers: secret }));
-    assert.equal(status.tools, 242);
+    assert.equal(status.tools, health.tools);
     assert.deepEqual(status.sessions, []);
     assert.ok(!JSON.stringify(status).includes('a-long-test-password') && !JSON.stringify(status).includes('test-token'));
     const meta = await jsonOf(await fetch(`http://127.0.0.1:${port}/.well-known/oauth-authorization-server`, { headers: h }));

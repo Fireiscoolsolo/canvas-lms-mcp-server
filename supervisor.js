@@ -82,6 +82,7 @@ const PUBLIC_URL = publicAddress(process.env.CANVAS_MCP_PUBLIC_URL);
 const CLUSTER_SECRET = process.env.CANVAS_MCP_CLUSTER_SECRET || '';
 const PORT = Number(process.env.CANVAS_MCP_PORT || 3939);
 const METRICS_PORT = Number(process.env.CANVAS_MCP_CLOUDFLARED_METRICS_PORT || PORT + 2);
+const NGROK_API = `http://127.0.0.1:${process.env.CANVAS_MCP_NGROK_API_PORT || 4040}/api/tunnels`; // ngrok's own local page
 const OAUTH_STORE_PATH = process.env.CANVAS_MCP_OAUTH_STORE_PATH || path.join(DIR, 'oauth-store.json');
 
 const STEP_DOWN_EXIT_CODE = 42;
@@ -287,7 +288,7 @@ async function verifyTunnelBound(timeoutMs = TUNNEL_BIND_TIMEOUT_MS) {
         const res = await fetch(`http://127.0.0.1:${METRICS_PORT}/ready`);
         if (res.ok) return true;
       } else {
-        const res = await fetch('http://127.0.0.1:4040/api/tunnels');
+        const res = await fetch(NGROK_API);
         if (res.ok) {
           const data = await res.json();
           if ((data.tunnels || []).some((t) => { try { return new URL(t.public_url).hostname === targetHost; } catch { return false; } })) {

@@ -45,9 +45,10 @@ async function publicAddress(prefer) {
   return { url: `http://127.0.0.1:${server.address().port}`, backends, goOnline: () => { online = true; }, close: () => server.close() };
 }
 
-async function supervisor(label, pub, { stub = STUB } = {}) {
+async function supervisor(label, pub, { stub = STUB, env = {}, files = {} } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), `canvas-failover-${label}-`));
   fs.writeFileSync(path.join(cwd, 'tunnel.js'), stub);
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(cwd, name), text);
   const port = await freePort();
   const metrics = await freePort();
   pub.backends.push(port);
@@ -57,7 +58,7 @@ async function supervisor(label, pub, { stub = STUB } = {}) {
       ...cleanEnv(), CANVAS_MCP_TUNNEL: 'cloudflared', CANVAS_MCP_CLOUDFLARED_PATH: process.execPath, CANVAS_MCP_CLOUDFLARED_TOKEN: 'fake-tunnel-token',
       CANVAS_MCP_CLOUDFLARED_METRICS_PORT: String(metrics), CANVAS_MCP_PUBLIC_URL: pub.url, CANVAS_MCP_CLUSTER_SECRET: SECRET,
       CANVAS_MCP_PASSWORD: 'a-long-test-password', CANVAS_MCP_PORT: String(port), CANVAS_API_TOKEN: 'fake-token', CANVAS_BASE_URL: 'http://127.0.0.1:9',
-      CANVAS_MCP_FAILOVER_SECONDS: '10',
+      CANVAS_MCP_FAILOVER_SECONDS: '10', ...env,
     },
   });
   let log = '';
@@ -65,6 +66,7 @@ async function supervisor(label, pub, { stub = STUB } = {}) {
   child.stderr.on('data', (d) => { log += d; });
   const state = () => { try { return JSON.parse(fs.readFileSync(path.join(cwd, 'supervisor-state.json'), 'utf8')).state; } catch { return null; } };
   const stop = async () => {
+    if (!fs.existsSync(cwd)) return; // stopped before
     fs.writeFileSync(path.join(cwd, 'stop.flag'), 'x');
     const gone = new Promise((r) => (child.exitCode === null && !child.signalCode ? child.once('exit', r) : r()));
     await Promise.race([gone, sleep(8000)]);
@@ -181,8 +183,53 @@ async function settles(prefer) {
   }
 }
 
-test('two computers serving at once settle on the one that was serving first, when requests reach the newer one', { timeout: 120000 }, () => settles('newer'));
-test('the same when requests reach the older one', { timeout: 120000 }, () => settles('older'));
+const waitFor = async (what, ms = 40000) => { const until = Date.now() + ms; while (Date.now() < until && !what()) await sleep(200); return what(); };
+
+test('two computers', { timeout: 150000, concurrency: true }, async (t) => {
+  await Promise.all([
+    t.test('serving at once settle on the one that was serving first, when requests reach the newer one', () => settles('newer')),
+    t.test('the same when requests reach the older one', () => settles('older')),
+
+    t.test('the second waits, copies the sign-ins, takes over when asked, and the first comes back when it goes quiet', async () => {
+      const store = JSON.stringify({ clients: { a: { client_id: 'a', client_name: 'Claude', redirect_uris: ['https://claude.ai/x'] } }, refreshTokens: { r: { clientId: 'a', scopes: [] } }, accessTokens: {} });
+      const pub = await publicAddress('older');
+      pub.goOnline();
+      const first = await supervisor('first', pub, { files: { 'oauth-store.json': store } });
+      let second;
+      try {
+        // The setup app waits for these words in the log ("main/remote.js" there), so they can't be reworded here.
+        assert.ok(await waitFor(() => first.log().includes(`active and serving at ${pub.url}`)), first.log());
+        second = await supervisor('second', pub);
+        assert.ok(await waitFor(() => second.log().includes('is already active and healthy')), second.log());
+        assert.ok(await waitFor(() => second.state() === 'standby'), second.log());
+        const copied = JSON.parse(fs.readFileSync(path.join(second.cwd, 'oauth-store.json'), 'utf8'));
+        assert.equal(copied.clients.a.client_name, 'Claude', 'so nobody has to sign in again');
+        fs.writeFileSync(path.join(second.cwd, 'takeover.flag'), 'x');
+        assert.ok(await waitFor(() => second.log().includes('active and serving at') && first.state() === 'standby'), `${second.log()}\n---\n${first.log()}`);
+        await second.stop();
+        assert.ok(await waitFor(() => first.state() === 'active'), first.log());
+        assert.match(first.log(), /active instance appears to be gone/);
+      } finally { await Promise.all([first.stop(), second?.stop()]); pub.close(); }
+    }),
+
+    t.test('with ngrok, the usual tunnel: it serves on its own address, and steps back when another one holds it', async () => {
+      const api = await freePort();
+      // `node http --url=… 3939` runs the file called "http" next to it, so that file can stand in for ngrok.
+      const ngrok = (serves) => ({ http: `const u=process.argv.find((a)=>a.startsWith('--url=')).slice(6);if(!process.argv.includes('--inspect=false'))process.exit(9);require('http').createServer((q,s)=>{s.end(JSON.stringify({tunnels:${serves ? '[{public_url:u}]' : '[]'}}))}).listen(${api},'127.0.0.1');` });
+      const env = { CANVAS_MCP_TUNNEL: 'ngrok', CANVAS_MCP_NGROK_PATH: process.execPath, CANVAS_MCP_NGROK_API_PORT: String(api) };
+      const pub = await publicAddress();
+      const good = await supervisor('ngrok', pub, { env, files: ngrok(true) });
+      try { assert.ok(await waitFor(() => /active and serving at .* through ngrok/.test(good.log())), good.log()); } finally { await good.stop(); }
+      const taken = await supervisor('ngrok-taken', pub, { env, files: ngrok(false) });
+      try {
+        assert.ok(await waitFor(() => taken.log().includes('could not claim the public tunnel')), taken.log());
+        assert.ok(await waitFor(() => taken.state() === 'standby'), taken.log());
+      } finally { await taken.stop(); }
+      const missing = await supervisor('ngrok-missing', pub, { env: { ...env, CANVAS_MCP_NGROK_PATH: path.join(os.tmpdir(), 'no-such-ngrok.exe') } });
+      try { assert.ok(await waitFor(() => missing.log().includes('ngrok failed to start')), missing.log()); } finally { await missing.stop(); pub.close(); }
+    }),
+  ]);
+});
 
 test('a step-down meant for another computer is refused', { timeout: 30000 }, async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-stepdown-'));

@@ -177,3 +177,58 @@ test('a signed call can\'t be changed or kept for later', () => {
     for (const change of [{ body: '{"a":2}' }, { path: '/internal/b' }, { method: 'GET' }, { secret: '' }, { now: good.now + 6 * 60000 }]) assert.equal(clusterRequestOk({ ...good, ...change }), false, JSON.stringify(change));
   });
 });
+
+test('the commands that ask the serving computer, against a real one', { timeout: 60000 }, async (t) => {
+  const port = await new Promise((r) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const dir = folder(t, { CANVAS_MCP_PORT: String(port), CANVAS_MCP_PUBLIC_URL: `http://127.0.0.1:${port}`, CANVAS_MCP_PASSWORD: 'a-long-test-password', CANVAS_API_TOKEN: 'fake-token', CANVAS_BASE_URL: 'http://127.0.0.1:9' });
+  const store = path.join(dir, 'oauth-store.json');
+  const app = (name) => ({ client_id: name, client_name: name, redirect_uris: ['https://claude.ai/x'], last_used_at: new Date().toISOString() });
+  fs.writeFileSync(store, JSON.stringify({ clients: { one: app('one'), two: app('two') }, refreshTokens: { a: { clientId: 'one', scopes: [] }, b: { clientId: 'two', scopes: [] } }, accessTokens: {} }));
+  const server = spawn(process.execPath, [path.join(ROOT, 'cli.js'), 'serve'], { cwd: dir, env: cleanEnv() });
+  const gone = new Promise((r) => { server.once('exit', r); });
+  try {
+    await new Promise((resolve, reject) => { server.stderr.on('data', (d) => { if (/ready on/.test(d)) resolve(); }); gone.then(() => reject(new Error('it ended'))); });
+    const [status, cluster, sessions] = await Promise.all([cli(dir, ['status']), cli(dir, ['cluster']), cli(dir, ['sessions'])]);
+    assert.match(status.out, /Local server: running, \d+ tools/);
+    assert.match(status.out, /Signed-in apps: (one, two|two, one)/);
+    assert.match(cluster.out, new RegExp(`● ${os.hostname()}  serving`));
+    assert.match(sessions.out, /● one .*id one/);
+    assert.match((await cli(dir, ['sessions', 'sign-out', 'one'])).out, /Signed out\./);
+    assert.doesNotMatch((await cli(dir, ['sessions'])).out, /● one/);
+    assert.match((await cli(dir, ['sessions', 'sign-out-all'])).out, /Signed out 1 app/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(store, 'utf8')).refreshTokens, {});
+  } finally { server.kill(); await gone; }
+});
+
+test('two-factor codes are turned on and off in .env', async (t) => {
+  const dir = folder(t);
+  const secret = () => readEnv(path.join(dir, '.env')).CANVAS_MCP_TOTP_SECRET;
+  const { out } = await cli(dir, ['totp-setup']);
+  assert.match(secret(), /^[A-Z2-7]{16,}$/);
+  assert.ok(out.includes(secret()) && /otpauth:\/\//.test(out), 'shown once, to put in the phone');
+  await cli(dir, ['totp-off']);
+  assert.equal(secret() || '', '');
+});
+
+test('"stop" and "takeover" reach a supervisor that is running', { timeout: 30000 }, async (t) => {
+  const dir = folder(t);
+  const say = (state) => fs.writeFileSync(path.join(dir, 'supervisor-state.json'), JSON.stringify({ state, since: new Date().toISOString(), pid: process.pid, version: '1', tunnel: 'ngrok' }));
+  say('active');
+  assert.match((await cli(dir, ['takeover'])).out, /already the one serving/);
+  say('standby');
+  await cli(dir, ['takeover']);
+  assert.ok(fs.existsSync(path.join(dir, 'takeover.flag')));
+  const watch = setInterval(() => { if (fs.existsSync(path.join(dir, 'stop.flag'))) say('stopped'); }, 100);
+  try { assert.match((await cli(dir, ['stop'])).out, /Stopped\./); } finally { clearInterval(watch); }
+});
+
+test('doctor finds nothing wrong with a good setup', async (t) => {
+  const site_ = await site(t, (q, res) => res.end(JSON.stringify(q.url.includes('tokens') ? [] : { ok: true, tools: 242, id: '1', name: 'Alex' })));
+  const port = new URL(site_).port;
+  const dir = folder(t, { CANVAS_API_TOKEN: 'fake', CANVAS_BASE_URL: site_, CANVAS_MCP_PUBLIC_URL: site_, CANVAS_MCP_PASSWORD: 'a-long-test-password', CANVAS_MCP_PORT: port, CANVAS_MCP_TUNNEL: 'none' });
+  const said = await doctor(dir);
+  assert.match(said, /as Alex/);
+  assert.match(said, /reachable from anywhere/);
+  assert.match(said, /Everything looks good/);
+  assert.match(await doctor(dir, { service: () => ({ installed: false, kind: 'x' }) }), /1 problem found/);
+});

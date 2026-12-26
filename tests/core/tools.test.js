@@ -7,16 +7,24 @@ import { connect, sampleArgs } from './fake-canvas.js';
 
 const CRASH = /Cannot read properties|is not a function|is not defined|is not iterable|Unexpected token|undefined \(reading/;
 
+// What these say to made-up input is right. Any other tool that answers with an error is broken.
+const REFUSES = {
+  submit_assignment_file: /Say which file to hand in/,
+  submit_annotation_assignment: /not a student-annotation assignment/,
+  cancel_reservation: /not an appointment you booked/,
+};
+
 test('every tool runs against a fake Canvas without crashing', { timeout: 120000 }, async () => {
   const calls = [];
-  const { client, dir, close } = await connect({ calls });
+  const { client, dir, close } = await connect({ calls, teacher: true });
   try {
     const { tools } = await client.listTools();
-    assert.ok(tools.length >= 242, `expected at least 242 tools, got ${tools.length}`);
+    assert.ok(tools.length > 100, `only ${tools.length} tools`);
     const crashes = [];
     for (const t of tools) {
       const args = sampleArgs(t.inputSchema, dir);
       if (t.name === 'export_course_archive') args.timeout_seconds = 6;
+      if (t.name === 'raw_canvas_request') args.path = '/courses';
       let r;
       try {
         r = await client.callTool({ name: t.name, arguments: args });
@@ -25,7 +33,7 @@ test('every tool runs against a fake Canvas without crashing', { timeout: 120000
         continue;
       }
       const text = r.content?.map((c) => c.text || '').join('\n') || '';
-      if (CRASH.test(text)) crashes.push(`${t.name}: ${text.slice(0, 200)}`);
+      if ((r.isError && !REFUSES[t.name]?.test(text)) || CRASH.test(text)) crashes.push(`${t.name}: ${text.slice(0, 200)}`);
       if (t.outputSchema && !r.isError) assert.ok(r.structuredContent, `${t.name} declares an output schema, so it must return structured content`);
     }
     assert.deepEqual(crashes, [], 'tools that crashed');
@@ -37,7 +45,12 @@ test('every tool runs against a fake Canvas without crashing', { timeout: 120000
 });
 
 test('confirmations: the app is asked when it can be, and a decline sends nothing', async () => {
-  for (const [answer, expectSent] of [[{ action: 'accept', content: { confirm: true } }, true], [{ action: 'decline' }, false]]) {
+  const answers = [
+    [{ action: 'accept', content: { confirm: true } }, true],
+    [{ action: 'accept', content: { confirm: false } }, false], // the "Yes, do it" box was left empty
+    [{ action: 'decline' }, false],
+  ];
+  for (const [answer, expectSent] of answers) {
     const calls = [];
     let asked = null;
     const { client, close } = await connect({ calls, clientCapabilities: { elicitation: {} }, onElicit: (req) => { asked = req.params.message; return answer; } });
@@ -317,4 +330,35 @@ test('a writing tool marks planner items done with an override', async () => {
   } finally {
     await close();
   }
+});
+
+test('a syllabus and an assignment can be attached to a chat', async () => {
+  const { client, close } = await connect();
+  try {
+    const { resources } = await client.listResources();
+    assert.ok(resources.some((r) => r.uri === 'canvas://courses/1/syllabus'), JSON.stringify(resources));
+    const text = async (uri) => (await client.readResource({ uri })).contents[0].text;
+    const syllabus = await text('canvas://courses/1/syllabus');
+    assert.match(syllabus, /^Syllabus for Sample 1/);
+    assert.match(syllabus, /Office hours: Mon 2-3pm/);
+    assert.match(syllabus, /syllabus: Sample 1/, 'the words of the course are fenced off, like tool output');
+    const assignment = await text('canvas://courses/1/assignments/2');
+    assert.match(assignment, /Points: 10/);
+    assert.match(assignment, /Your status: graded: 9\/10/);
+    assert.match(assignment, /Do the .*reading/);
+    await assert.rejects(client.readResource({ uri: 'canvas://courses/..%2Fusers/syllabus' }), /isn't a Canvas ID/);
+  } finally { await close(); }
+});
+
+test('a failure is logged with the host only, never the whole address', async () => {
+  const lines = [];
+  const secret = 'https://files.example.net/f/1?signature=abcdef';
+  const { client, close } = await connect({ log: (l) => lines.push(l), override: () => ({ status: 400, body: { errors: [{ message: `Could not read ${secret}` }] } }) });
+  try {
+    await client.callTool({ name: 'get_course', arguments: { course_id: '1' } });
+    const said = lines.join('\n');
+    assert.match(said, /tool failed: get_course/);
+    assert.match(said, /files\.example\.net/);
+    assert.doesNotMatch(said, /signature|abcdef/);
+  } finally { await close(); }
 });

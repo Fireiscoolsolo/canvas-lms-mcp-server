@@ -2,7 +2,10 @@
 // readers only; nothing is installed or started.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { launchdPlist, serviceInfo, staleNode } from '../service.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { installService, launchdPlist, serviceInfo, staleNode, uninstallService } from '../service.js';
 
 const PRINTED = `gui/501/io.github.fireiscoolsolo.canvas-mcp-remote = {
 \tactive count = 1
@@ -13,6 +16,20 @@ const PRINTED = `gui/501/io.github.fireiscoolsolo.canvas-mcp-remote = {
 }`;
 
 const mac = (plist, printed = { status: 0, stdout: PRINTED }) => serviceInfo({ platform: 'darwin', uid: 501, exists: () => plist !== null, read: () => plist, launchctl: () => printed });
+
+// Only on GitHub's own computers: a test never makes a startup service on a person's computer.
+test('the startup service is made, found and removed', { skip: !process.env.GITHUB_ACTIONS || process.platform === 'linux' }, () => {
+  const name = 'CanvasSupervisorTest';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-service-'));
+  fs.writeFileSync(path.join(dir, '.env'), '');
+  try {
+    installService({ dir, name });
+    const made = serviceInfo({ name });
+    assert.equal(made.installed, true);
+    assert.equal(fs.realpathSync(made.dir), fs.realpathSync(dir));
+  } finally { assert.equal(uninstallService({ name }), true); }
+  assert.equal(serviceInfo({ name }).installed, false);
+});
 
 test('the plist keeps a folder name with & and < intact', () => {
   const plist = launchdPlist({ dir: '/Users/sam/Canvas <A & B>', node: '/opt/homebrew/bin/node', cli: '/opt/c/cli.js' });

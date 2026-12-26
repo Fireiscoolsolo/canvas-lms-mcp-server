@@ -92,6 +92,10 @@ test('git ignores every file that holds a secret or a sign-in', { skip: spawnSyn
     const r = spawnSync('git', ['check-ignore', '-q', '--no-index', name], { cwd: ROOT });
     assert.equal(r.status, 0, `${name} should be git-ignored`);
   }
+  // The Docker image copies the whole folder, which may be the one the server runs from.
+  const lines = fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('!'));
+  const kept = names.filter((n) => !lines.some((l) => new RegExp(`^${l.replace(/[.]/g, '\\.').replace(/\*/g, '.*')}$`).test(n)));
+  assert.deepEqual(kept, [], 'these would end up in the Docker image');
 });
 
 test('files in a folder that starts with a dot can be downloaded', async () => {
@@ -113,4 +117,23 @@ test('files in a folder that starts with a dot can be downloaded', async () => {
 test('every file the server is made of is in the package', () => {
   const { files } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.deepEqual(fs.readdirSync(ROOT).filter((f) => f.endsWith('.js') && !files.includes(f)), []);
+});
+
+test('a download link stops working after an hour', () => {
+  let now = 1000;
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'notes.txt');
+    fs.writeFileSync(file, 'hi');
+    const share = createFileShare({ publicUrl: 'https://demo.example.dev', now: () => now });
+    const key = new URL(share.link(file).uri).pathname.split('/')[2];
+    const open = () => {
+      const res = { code: 200, status(c) { res.code = c; return res; }, type: () => res, send: () => res, set: () => res, download: () => res };
+      share.handler({ params: { key } }, res);
+      return res.code;
+    };
+    assert.equal(open(), 200);
+    now += 3600001;
+    assert.equal(open(), 404);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

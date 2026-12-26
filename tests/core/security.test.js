@@ -708,3 +708,15 @@ test('the endpoints this server needs are not caught by the blocks', async () =>
     await close();
   }
 });
+
+// Only on GitHub's own computers: a person's real password store is never touched by a test.
+test('the token is saved, read back and removed in the real password store', { skip: !process.env.GITHUB_ACTIONS || process.platform === 'linux' }, async () => {
+  const { deleteStoredToken, readStoredToken, saveStoredToken } = await import('../../core/token-store.js');
+  const where = { service: `canvas-lms-mcp-test-${process.pid}` };
+  assert.equal(readStoredToken(where), '');
+  saveStoredToken('1234~first', where);
+  saveStoredToken('1234~second', where);
+  assert.equal(readStoredToken(where), '1234~second');
+  assert.equal(deleteStoredToken(where), true);
+  assert.equal(readStoredToken(where), '');
+});

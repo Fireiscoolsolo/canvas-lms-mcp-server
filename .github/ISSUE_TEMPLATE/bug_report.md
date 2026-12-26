@@ -15,4 +15,4 @@ labels: bug
 ```
 ```
 
-**Environment:** OS, Node version, `CANVAS_PROFILE`, and whether you use one or two computers
+**Your setup:** paste what `canvas-lms-mcp-remote doctor` prints, without your address and name. Also say which AI app you use, its version, and the version of the Canvas MCP Installer Assistant if you used it

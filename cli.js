@@ -136,7 +136,7 @@ const commands = {
     if (fs.existsSync(ENV_FILE)) return say(`.env already exists in ${DIR}, leaving it unchanged.`);
     const { writePrivate } = await import('./env-file.js');
     writePrivate(ENV_FILE, fs.readFileSync(path.join(PKG_DIR, '.env.example'), 'utf8'));
-    say(`Created ${ENV_FILE}\nFill in your Canvas token, ngrok domain, password and cluster secret, then run: canvas-lms-mcp-remote\nOn Windows, the free Canvas MCP Installer Assistant can do all of this for you: https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/`);
+    say(`Created ${ENV_FILE}\nFill in your Canvas token, ngrok domain, password and cluster secret, then run: canvas-lms-mcp-remote\nOn Windows and Mac, the Canvas MCP Installer Assistant can do all of this for you: https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/`);
   },
 
   async 'test-alert'() {
