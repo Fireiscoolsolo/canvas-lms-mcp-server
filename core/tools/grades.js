@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { calculateGpa, calculateGradeBreakdown, calculateNeededScore, formatWhatIfGrade, calculateScenarios, cutoffsFromStandard, gradeTrend, isWeighted, standing } from '../grade-calculators.js';
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, omitEmpty, relativeDue, ID, COURSE } = ctx;
+  const { tool, get, canvas, ok, omitEmpty, relativeDue, friendly, activeCourses, parts, ID, COURSE } = ctx;
 
   const E = 'grades';
   const PERIOD = z.string().optional().describe('Only this grading period, such as one quarter (ID from list_grading_periods). Default: the whole course.');
@@ -90,12 +90,44 @@ export default function register(ctx) {
   });
   tool({ name: 'reset_what_if_grades', group: E, write: true, description: 'Clear all what-if scores in a course and recalculate back to your real grades.', schema: { course_id: COURSE }, handler: async (a) => ok(await canvas.put(`/courses/${a.course_id}/what_if_grades/reset`), 'What-if scores cleared.') });
 
-  get({ name: 'get_grading_standard', group: E, description: 'Get the letter-grade scale a course uses: the lowest percentage that earns each letter (A, A-, B+ and so on). Read-only. Use it to turn a percentage from get_all_grades or get_course_grade_breakdown into a letter; to see what you need on the remaining work for a letter, use final_grade_scenarios instead. If it returns nothing, the course has not set its own scale here.', path: (a) => `/courses/${a.course_id}/grading_standards`, schema: { course_id: COURSE }, paginate: true });
+  tool({
+    name: 'get_grading_standard', group: E,
+    description: 'The letter-grade scale a course uses: the lowest percentage that earns each letter.',
+    schema: { course_id: COURSE },
+    handler: async (a) => {
+      const course = await canvas.get(`/courses/${a.course_id}`);
+      const scales = await canvas.paginate(`/courses/${a.course_id}/grading_standards`, null, { max: 100 });
+      const used = scales.find((s) => String(s.id) === String(course.grading_standard_id));
+      return ok(omitEmpty({
+        course: course.name,
+        in_use: used && { title: used.title, letters: (used.grading_scheme || []).map((x) => `${x.name} from ${Math.round(x.value * 1000) / 10}%`) },
+        other_scales: scales.filter((s) => s !== used).map((s) => s.title),
+        note: used ? undefined : 'Canvas doesn\'t say which letter scale this course uses. The syllabus usually does.',
+      }));
+    },
+  });
   get({ name: 'list_grading_periods', group: E, description: 'Grading periods for a course (used where grades are split by term segment).', path: (a) => `/courses/${a.course_id}/grading_periods`, schema: { course_id: COURSE } });
   get({ name: 'get_my_assignment_analytics', group: E, description: 'Per-assignment analytics for you: your score against the class MEDIAN, min and max, plus on-time status. One of the most useful endpoints Canvas exposes to students.', path: (a) => `/courses/${a.course_id}/analytics/users/self/assignments`, schema: { course_id: COURSE } });
   get({ name: 'get_my_activity_analytics', group: E, description: 'Your page views and participations in a course, bucketed by day.', path: (a) => `/courses/${a.course_id}/analytics/users/self/activity`, schema: { course_id: COURSE } });
   get({ name: 'get_my_communication_analytics', group: E, description: 'Message volume between you and the instructor in a course, by day.', path: (a) => `/courses/${a.course_id}/analytics/users/self/communication`, schema: { course_id: COURSE } });
-  get({ name: 'get_unposted_grades', group: E, description: 'Scores that exist but have not been posted/released, where your enrollment exposes them.', path: '/users/self/enrollments', schema: { course_id: z.string().optional() }, params: (a) => ({ state: ['active'], type: ['StudentEnrollment'], course_id: a.course_id }), paginate: true, fields: ['id', 'course_id', 'grades', 'computed_current_score', 'computed_final_score'] });
+  tool({
+    name: 'get_unposted_grades', group: E,
+    description: 'Work you turned in that has no grade to see yet: not graded, or graded but not released. Canvas never shows a student a score before the teacher releases it.',
+    schema: { course_id: COURSE.optional().describe('Only this course. Leave empty for every active course.') },
+    handler: async (a) => {
+      const courses = a.course_id ? [await canvas.get(`/courses/${a.course_id}`, null, { ttl: 300000 })] : await activeCourses();
+      const part = parts();
+      const waiting = [];
+      for (const c of courses) {
+        for (const s of await part.read(c.name, () => canvas.paginate(`/courses/${c.id}/students/submissions`, { student_ids: ['self'], include: ['assignment'], per_page: 100 }, { max: 300, ttl: 60000 }), [])) {
+          if (!s.submitted_at || s.excused || (s.score ?? s.grade ?? null) !== null) continue;
+          waiting.push(omitEmpty({ course: c.name, course_id: c.id, assignment: s.assignment?.name, assignment_id: s.assignment?.id || s.assignment_id, submitted_at: s.submitted_at, submitted: friendly(s.submitted_at), points_possible: s.assignment?.points_possible }));
+        }
+      }
+      waiting.sort((x, y) => new Date(x.submitted_at) - new Date(y.submitted_at));
+      return ok(omitEmpty({ count: waiting.length, could_not_check: part.list(), waiting_for_a_grade: waiting }));
+    },
+  });
 
   tool({
     name: 'compute_needed_score', group: E,

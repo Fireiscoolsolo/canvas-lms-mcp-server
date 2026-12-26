@@ -9,7 +9,7 @@ import { PROFILES, resolveProfile } from '../../core/profiles.js';
 const text = (r) => (r.content || []).map((c) => c.text || '').join('\n');
 
 // How many tools each profile turns on. Changing one means re-making the profile tables in the READMEs and websites.
-const COUNTS = { essentials: 24, core: 49, study: 38, grades: 31, readonly: 177, full: 242 };
+const COUNTS = { essentials: 25, core: 49, study: 38, grades: 31, readonly: 177, full: 242 };
 
 // The core profile as 1.3.0 shipped it, written out again so it can never drift.
 const CORE = [
@@ -208,11 +208,11 @@ test('every tool a prompt tells the AI to use is in that prompt\'s needs', async
   const { client, built, close } = await connect({});
   try {
     const tools = built.registry.map((t) => t.name);
-    const needs = new Map(built.prompts.map((p) => [p.name, p.needs]));
+    const needs = new Map(built.prompts.map((p) => [p.name, [...p.needs, ...p.uses]]));
     for (const p of (await client.listPrompts()).prompts) {
       const said = (await client.getPrompt({ name: p.name, arguments: promptArgs(p) })).messages.map((m) => m.content.text).join('\n');
       const named = tools.filter((n) => new RegExp(`(?<![a-z_])${n}(?![a-z_])`).test(said));
-      for (const n of named) assert.ok(needs.get(p.name).includes(n), `${p.name} names ${n} but doesn't list it in needs`);
+      for (const n of named) assert.ok(needs.get(p.name).includes(n), `${p.name} names ${n} but doesn't list it in needs or uses`);
       for (const n of needs.get(p.name)) assert.ok(tools.includes(n), `${p.name} needs ${n}, which isn't a tool`);
     }
   } finally { await close(); }
@@ -235,6 +235,31 @@ test('a prompt only shows up when every tool it names is on', async () => {
     assert.ok(!names.includes('email_professor'), 'a read-only profile has no prompt that sends a message');
     assert.ok(names.includes('grade_check'));
   } finally { await close(); }
+});
+
+test('a smaller profile keeps the prompts that still make sense, without the steps it has no tool for', async () => {
+  const kept = {};
+  for (const id of ['essentials', 'core', 'study', 'grades']) {
+    const { client, built, close } = await connect({ env: { CANVAS_PROFILE: id } });
+    try {
+      const off = (await serverWith({}).then(async (s) => { await s.close(); return s.names; })).filter((n) => !built.registry.some((t) => t.name === n));
+      const list = (await client.listPrompts()).prompts;
+      kept[id] = list.map((p) => p.name);
+      for (const p of list) {
+        const said = (await client.getPrompt({ name: p.name, arguments: promptArgs(p) })).messages[0].content.text;
+        for (const n of off) assert.doesNotMatch(said, new RegExp(`(?<![a-z_])${n}(?![a-z_])`), `${id}: ${p.name} sends the AI to ${n}, which is off`);
+        const numbers = [...said.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
+        assert.deepEqual(numbers, numbers.map((_, i) => i + 1), `${id}: ${p.name} steps`);
+      }
+    } finally { await close(); }
+  }
+  for (const [id, least] of [['essentials', 9], ['core', 11], ['study', 9], ['grades', 4]]) assert.ok(kept[id].length >= least, `${id} keeps ${kept[id].length}: ${kept[id]}`);
+  assert.ok(kept.core.includes('plan_my_week'));
+});
+
+test('student profiles leave out tools Canvas only lets teachers use', () => {
+  const teachers = ['get_late_policy', 'list_rubrics', 'get_rubric', 'list_group_categories', 'get_course_pace', 'get_quiz_ip_filters', 'get_submission_summary', 'list_blackout_dates'];
+  for (const p of PROFILES) if (Array.isArray(p.tools)) for (const n of teachers) assert.ok(!p.tools.includes(n), `${p.id} has ${n}`);
 });
 
 test('CANVAS_ALLOW_WRITES=false takes the write tools out of every profile', async () => {

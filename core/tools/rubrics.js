@@ -29,7 +29,7 @@ export default function register(ctx) {
           student_id: student, student: work?.user?.display_name || work?.user?.name, due_at: due, due_local: localize(due), html_url: p.html_url,
           their_text: work?.body ? fence(html2text(work.body), 'classmate\'s work') : undefined, their_link: work?.url || undefined,
           their_files: (work?.attachments || []).map((f) => ({ file_id: f.id, name: f.display_name || f.filename })),
-          note: student ? undefined : 'This review is anonymous, so it can only be written on the Canvas page.',
+          note: !student ? 'This review is anonymous, so it can only be written on the Canvas page.' : work ? undefined : 'Canvas couldn\'t open their work here. Open it on the Canvas page.',
         }));
       }
       return ok({ count: out.length, peer_reviews: out, note: out.length ? null : 'You owe no peer reviews right now. They only show up once the teacher has assigned them.' });

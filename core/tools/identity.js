@@ -8,7 +8,7 @@ export default function register(ctx) {
   const A = 'identity';
 
   get({ name: 'whoami', group: A, description: 'Get the current Canvas user (id, name, login). Cheapest way to verify the token works.', path: '/users/self', fields: ['id', 'name', 'short_name', 'sortable_name', 'login_id', 'email', 'time_zone', 'locale', 'effective_locale'] });
-  get({ name: 'get_my_profile', group: A, description: 'Full profile for the current user: bio, avatar, primary email, calendar feed URL.', path: '/users/self/profile' });
+  get({ name: 'get_my_profile', group: A, description: 'Full profile for the current user: bio, avatar and primary email.', path: '/users/self/profile', fields: ['id', 'name', 'short_name', 'sortable_name', 'pronouns', 'title', 'bio', 'primary_email', 'login_id', 'avatar_url', 'time_zone', 'locale'] }); // not the calendar link: anyone who has it can read the calendar
   get({ name: 'get_my_settings', group: A, description: 'User-level Canvas settings (dashboard view, activity stream visibility, comment notifications).', path: '/users/self/settings' });
 
   tool({

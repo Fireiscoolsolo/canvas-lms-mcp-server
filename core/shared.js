@@ -108,7 +108,7 @@ async function streamToFolder(res, folder, name, max) {
 
 export const FIELDS = {
   COURSE_FIELDS: ['id', 'name', 'course_code', 'workflow_state', 'start_at', 'end_at', 'term', 'enrollments', 'total_students', 'time_zone', 'public_description'],
-  ASSIGN_FIELDS: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'points_possible', 'grading_type', 'submission_types', 'html_url', 'has_submitted_submissions', 'published', 'assignment_group_id', 'omit_from_final_grade', 'allowed_attempts', 'submission', 'score_statistics', 'is_quiz_assignment'],
+  ASSIGN_FIELDS: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'points_possible', 'grading_type', 'submission_types', 'html_url', 'has_submitted_submissions', 'published', 'assignment_group_id', 'omit_from_final_grade', 'allowed_attempts', 'submission', 'score_statistics', 'is_quiz_assignment', 'is_quiz_lti_assignment'],
   SUB_FIELDS: ['id', 'assignment_id', 'user_id', 'submitted_at', 'score', 'grade', 'entered_score', 'entered_grade', 'workflow_state', 'late', 'missing', 'excused', 'attempt', 'seconds_late', 'points_deducted', 'grade_matches_current_submission', 'submission_type', 'preview_url', 'html_url', 'attachments', 'rubric_assessment'],
   TOPIC_FIELDS: ['id', 'title', 'posted_at', 'last_reply_at', 'discussion_type', 'locked', 'pinned', 'require_initial_post', 'user_can_see_posts', 'discussion_subentry_count', 'read_state', 'unread_count', 'subscribed', 'html_url', 'assignment_id', 'due_at', 'points_possible', 'is_announcement'],
   FILE_FIELDS: ['id', 'display_name', 'filename', 'content-type', 'size', 'url', 'created_at', 'updated_at', 'folder_id', 'locked_for_user', 'mime_class'],

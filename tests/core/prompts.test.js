@@ -36,7 +36,6 @@ test('check_my_draft compares a pasted draft with the instructions and rubric, a
     const text = await said(client, 'check_my_draft', { course: 'English 2', assignment: 'Essay 2' });
     assert.match(text, /Essay 2/);
     assert.match(text, /assignment_brief/);
-    assert.match(text, /get_rubric/);
     assert.match(text, /paste/i);
     assert.match(text, /do not rewrite/i);
   } finally { await close(); }
@@ -53,5 +52,13 @@ test('weekly_review and feedback_review start from recent feedback', async () =>
     assert.match(fb, /Chemistry/);
     assert.match(fb, /recent_feedback/);
     assert.match(fb, /keeps coming up/i);
+  } finally { await close(); }
+});
+
+test('on_track_to_pass hands over the passing mark, and grade_check ranks one course at a time', async () => {
+  const { client, close } = await connect();
+  try {
+    assert.match(await said(client, 'on_track_to_pass', { passing: '70' }), /targets: \[70\]/);
+    assert.match(await said(client, 'grade_check', {}), /two lowest courses/);
   } finally { await close(); }
 });

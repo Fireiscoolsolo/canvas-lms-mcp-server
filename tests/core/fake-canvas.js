@@ -32,12 +32,16 @@ export function sample(id = '1') {
 
 const SINGULAR = /\/(self|profile|settings|quota|summary|todo_item_count|unread_count|late_policy|permissions|progress|course_pacing|syllabus|public_url|time|view|submission|whoami|smartsearch|module_item_sequence|sessionless_launch|custom_data|course_nicknames\/\d+)$|\/\d+$|\/submissions\/self$/;
 
+const KNOWN = /^\/(courses|users|files|folders|groups|accounts|conversations|calendar_events|appointment_groups|planner|planner_notes|announcements|submissions|media_objects|sections|eportfolios|outcomes|outcome_groups|polls|search|progress|content_exports|brand_variables|dashboard|feeds|audit|group_categories|quiz_submissions|smartsearch|error_reports|comm_messages|media_tracks|new_user_tutorial_statuses|features|external_tools|epub_exports)(\/|$|\?)/;
+const ASK_FOR = [['syllabus_body', 'syllabus_body'], ['submission', 'submission'], ['assignments', 'assignments']];
+const TEACHERS = /^\/courses\/[^/]+\/(late_policy|rubrics(\/[^/]+)?|group_categories|course_pacing(\/.*)?|blackout_dates|quizzes\/[^/]+\/ip_filters|assignments\/[^/]+\/submission_summary)$/;
+
 /**
  * fetch() replacement. `calls` collects every request as { method, path, body } so tests can check what was sent.
  * `override(method, pathname)` may return a { status, body } to change the answer for one path, or { error } to fail
- * the way a lost connection does.
+ * the way a lost connection does. `teacher` opens the lists only teachers may read.
  */
-export function fakeFetch({ calls = [], override } = {}) {
+export function fakeFetch({ calls = [], override, teacher = false } = {}) {
   return async (url, opts = {}) => {
     const u = new URL(url);
     const method = (opts.method || 'GET').toUpperCase();
@@ -46,23 +50,31 @@ export function fakeFetch({ calls = [], override } = {}) {
     const custom = override?.(method, p, u);
     if (custom?.error) throw custom.error;
     if (custom) return new Response(typeof custom.body === 'string' ? custom.body : JSON.stringify(custom.body), { status: custom.status || 200, headers: { 'content-type': 'application/json', ...(custom.headers || {}) } });
+    // What the real Canvas refuses: addresses it doesn't have, and lists only teachers may read.
+    if (method === 'GET' && (/\/quizzes\/[^/]+\/(extensions|items)$|^\/api\/quiz\//.test(p) || !KNOWN.test(p))) return new Response(JSON.stringify({ errors: [{ message: 'The specified resource does not exist.' }] }), { status: 404, headers: { 'content-type': 'application/json' } });
+    if (method === 'GET' && !teacher && TEACHERS.test(p)) return new Response(JSON.stringify({ errors: [{ message: 'user not authorized to perform that action' }] }), { status: 403, headers: { 'content-type': 'application/json' } });
     if (/\/files\/\d+\/download$|\.ics$/.test(p)) return new Response('Hello from a file', { status: 200, headers: { 'content-type': 'text/plain' } });
     if (method !== 'GET') return new Response(JSON.stringify({ ...sample('99'), marked_complete: true }), { status: 200, headers: { 'content-type': 'application/json' } });
     if (/content_exports\/\d+$/.test(p)) return new Response(JSON.stringify({ id: '3', workflow_state: 'exported', attachment: { url: `${BASE}/files/3/download`, filename: 'course.imscc' } }), { status: 200 });
     if (/user_generated_tokens$/.test(p)) return new Response(JSON.stringify([{ id: '9', token_hint: 'test-', expires_at: soon(24 * 3), workflow_state: 'active' }]), { status: 200 });
     if (/unread_count$/.test(p)) return new Response(JSON.stringify({ unread_count: '2' }), { status: 200 });
-    const body = SINGULAR.test(p) ? sample('1') : [sample('1'), sample('2')];
+    let body = SINGULAR.test(p) ? sample('1') : [sample('1'), sample('2')];
+    // Canvas only adds these when they are asked for, and only gives planner items inside the dates.
+    const asked = u.searchParams.getAll('include[]');
+    const bare = (x) => { const o = { ...x }; for (const [field, include] of ASK_FOR) if (!asked.includes(include)) delete o[field]; return o; };
+    if (/^\/courses(\/[^/]+)?$|\/assignments(\/\d+)?$|\/assignment_groups$/.test(p)) body = Array.isArray(body) ? body.map(bare) : bare(body);
+    if (p === '/planner/items') body = body.filter((x) => Date.parse(x.plannable.due_at) >= Date.parse(u.searchParams.get('start_date') || 0) && Date.parse(x.plannable.due_at) <= Date.parse(u.searchParams.get('end_date') || '2999-01-01'));
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', 'x-rate-limit-remaining': '650' } });
   };
 }
 
 /** A server on the fake Canvas plus a connected in-memory client. */
-export async function connect({ env = {}, calls = [], override, clientCapabilities = {}, elicitation = true, onElicit, log, wrapFetch = (f) => f, serverOptions = {} } = {}) {
+export async function connect({ env = {}, calls = [], override, clientCapabilities = {}, elicitation = true, onElicit, log, wrapFetch = (f) => f, teacher, serverOptions = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-mcp-test-'));
   const built = createCanvasServer({
     env: { CANVAS_API_TOKEN: 'test-token-123456', CANVAS_BASE_URL: BASE, CANVAS_DOWNLOAD_DIR: path.join(dir, 'downloads'), CANVAS_TIMEZONE: 'America/New_York', ...(typeof env === 'function' ? env(dir) : env) },
     version: 'test', defaultDownloadDir: path.join(dir, 'downloads'), stateDir: path.join(dir, 'state'),
-    fetchImpl: wrapFetch(fakeFetch({ calls, override })), elicitation, ...(log ? { log } : {}), ...serverOptions,
+    fetchImpl: wrapFetch(fakeFetch({ calls, override, teacher })), elicitation, ...(log ? { log } : {}), ...serverOptions,
   });
   const client = new Client({ name: 'test', version: '0' }, { capabilities: clientCapabilities });
   if (onElicit) {

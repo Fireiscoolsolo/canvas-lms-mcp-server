@@ -122,8 +122,8 @@ test('"what is new?" only moves its mark after a successful look without a date'
     assert.ok((await call()).isError);
     down = false;
     await call({ since: '2026-11-10T00:00:00Z' });
-    assert.match((await call()).content[0].text, /"changed_items": 1/);
-    assert.match((await call()).content[0].text, /"changed_items": 0/);
+    assert.match((await call()).content[0].text, /"changed_items":\s*1/);
+    assert.match((await call()).content[0].text, /"changed_items":\s*0/);
   } finally { mock.timers.reset(); await s.close(); }
 });
 
@@ -134,7 +134,7 @@ test('"what is new?" reads on until the last check and says when it had to stop'
   mock.timers.enable({ apis: ['Date'], now: new Date(MORNING) });
   try {
     const r = await s.client.callTool({ name: 'diff_since_last_check', arguments: { since: new Date(Date.parse(MORNING) - 250 * 60000).toISOString() } });
-    assert.match(r.content[0].text, /"changed_items": 150/);
+    assert.match(r.content[0].text, /"changed_items":\s*150/);
   } finally { mock.timers.reset(); await s.close(); }
 });
 

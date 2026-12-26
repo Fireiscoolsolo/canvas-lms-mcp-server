@@ -11,12 +11,13 @@ const ALWAYS = ['search_tools', 'test_connection', 'get_server_config'];
 export const PROFILES = Object.freeze([
   {
     number: 1, id: 'essentials', title: 'Essentials', writes: false,
-    summary: 'The daily basics: what\'s due, your grades, announcements and reading an assignment. Nothing here changes Canvas. Best for small local models.',
+    summary: 'The daily basics: what\'s due, your grades, announcements, your calendar and reading an assignment. Nothing here changes Canvas. Best for small local models.',
     tools: [
-      ...ALWAYS, 'list_courses', 'get_syllabus', 'list_upcoming_assignments', 'list_missing_submissions', 'get_assignment',
+      ...ALWAYS, 'list_courses', 'get_syllabus', 'list_upcoming_assignments', 'list_missing_submissions',
       'assignment_brief', 'get_my_submission', 'list_submission_comments', 'get_all_grades', 'get_course_grade_breakdown',
       'compute_needed_score', 'list_announcements', 'list_conversations', 'get_conversation', 'list_modules',
       'list_module_items', 'get_page_content', 'read_course_file', 'daily_briefing', 'get_week_ahead', 'get_all_unread',
+      'list_calendar_events', 'search_course_content',
     ],
   },
   {
@@ -53,11 +54,11 @@ export const PROFILES = Object.freeze([
     number: 4, id: 'grades', title: 'Grades and feedback', writes: true,
     summary: 'Grades and feedback: scores, what-if, what you need on the final, rubrics and comments.',
     tools: [
-      ...ALWAYS, 'list_courses', 'list_assignments', 'get_assignment', 'list_assignment_groups', 'get_late_policy',
+      ...ALWAYS, 'list_courses', 'list_assignments', 'get_assignment', 'list_assignment_groups', 'list_upcoming_assignments',
       'get_score_statistics', 'list_missing_submissions', 'get_my_submission', 'list_my_submissions', 'get_submission_history',
       'get_rubric_assessment', 'list_submission_comments', 'get_all_grades', 'calculate_gpa', 'get_course_grade_breakdown',
       'what_if_grade', 'reset_what_if_grades', 'get_grading_standard', 'list_grading_periods', 'compute_needed_score',
-      'grade_impact_ranking', 'get_grade_trend', 'final_grade_scenarios', 'get_rubric', 'get_my_rubric_assessment',
+      'grade_impact_ranking', 'get_grade_trend', 'final_grade_scenarios', 'assignment_brief', 'find_exams',
       'course_health_check', 'semester_snapshot', 'recent_feedback',
     ],
   },

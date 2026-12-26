@@ -14,11 +14,19 @@ export default function register(ctx) {
     params: (a) => ({
       enrollment_state: a.include_concluded ? undefined : 'active',
       state: a.include_concluded ? ['available', 'completed'] : undefined,
-      include: ['term', 'course_image', ...(a.include_grades === false ? [] : ['total_scores'])],
+      include: ['term', ...(a.include_grades === false ? [] : ['total_scores'])],
     }),
     paginate: true, max: 100, fields: COURSE_FIELDS,
+    // Before a term starts Canvas has no active courses, which would look as if there were none at all.
+    also: async (a) => {
+      if (a.include_concluded || a.page > 1) return null;
+      const later = await canvas.paginate('/courses', { enrollment_state: 'invited_or_pending' }, { max: 30, ttl: 300000 }).catch(() => []);
+      if (!later.length) return null;
+      const why = (c) => ((c.enrollments || []).some((e) => e.enrollment_state === 'invited') ? 'you have an invitation to accept in Canvas' : c.start_at ? `starts ${friendly(c.start_at)}` : 'not open yet');
+      return `Not in the list, because they haven't started or need your answer: ${later.map((c) => `${c.name || `course ${c.id}`} (${why(c)})`).join(', ')}.`;
+    },
   });
-  get({ name: 'get_course', group: B, description: 'Full detail for one course including term, syllabus and public description.', path: (a) => `/courses/${a.course_id}`, schema: { course_id: COURSE }, params: () => ({ include: ['term', 'syllabus_body', 'public_description', 'course_image', 'total_scores'] }), fenceFields: ['syllabus_body', 'public_description'] });
+  get({ name: 'get_course', group: B, description: 'Full detail for one course including term, syllabus and public description.', path: (a) => `/courses/${a.course_id}`, schema: { course_id: COURSE }, params: () => ({ include: ['term', 'syllabus_body', 'public_description', 'total_scores'] }), fenceFields: ['syllabus_body', 'public_description'] });
   tool({
     name: 'get_syllabus', group: B,
     description: 'Fetch a course syllabus as readable text (Canvas stores it as HTML).',

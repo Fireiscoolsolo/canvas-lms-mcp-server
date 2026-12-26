@@ -25,7 +25,7 @@ export function omitEmpty(o) {
  * that declare an output schema, and `links` are extra content items such as resource links to saved files.
  */
 export function ok(data, note, { structured, links } = {}) {
-  const body = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  const body = typeof data === 'string' ? data : JSON.stringify(data);
   const result = { content: [{ type: 'text', text: note ? `${note}\n\n${body}` : body }] };
   if (structured !== undefined) result.structuredContent = structured;
   if (links?.length) result.content.push(...links.filter(Boolean));

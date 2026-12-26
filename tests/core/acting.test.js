@@ -141,7 +141,7 @@ test('handing in is refused before anything is uploaded when Canvas would not co
 test('the preview before handing in has the course, the note and what to watch out for', async () => {
   const s = await connect({ override: assignment({ group_category_id: '4', due_at: '2026-01-01T00:00:00Z', submission: { attempt: 1, submitted_at: '2025-12-30T00:00:00Z' } }) });
   const r = text(await s.client.callTool({ name: 'submit_assignment_text', arguments: { ...WORK, body: 'three words here', comment: 'Hello' } }));
-  for (const expected of [/Biology/, /whole group/, /late/i, /replaces/i, /"note_to_teacher": "Hello"/, /"attempts": "1 used, no limit"/, /"words": 3/]) assert.match(r, expected);
+  for (const expected of [/Biology/, /whole group/, /late/i, /replaces/i, /"note_to_teacher":\s*"Hello"/, /"attempts":\s*"1 used, no limit"/, /"words":\s*3/]) assert.match(r, expected);
   await s.close();
 });
 
@@ -162,7 +162,7 @@ test('several files go in as one submission, with files already in Canvas, and a
   const body = calls.find((c) => c.method === 'POST' && c.path.endsWith('/submissions')).body;
   assert.equal(body.submission.file_ids.length, 3);
   assert.match(text(r), /"receipt"[\s\S]*a\.txt[\s\S]*b\.txt/);
-  assert.match(text(r), /"note_to_teacher_arrived": true/);
+  assert.match(text(r), /"note_to_teacher_arrived":\s*true/);
   assert.equal(calls.find((c) => c.path.endsWith('/submissions/self/files')).body.content_type, undefined);
   await s.close();
 });
@@ -209,7 +209,7 @@ test('peer reviews are the ones you owe, with the work, and the preview names th
     return assignment({ peer_reviews: true })(m, p);
   } });
   const list = text(await s.client.callTool({ name: 'list_my_peer_reviews', arguments: {} }));
-  assert.match(list, /"student_id": "6"/);
+  assert.match(list, /"student_id":\s*"6"/);
   assert.match(list, /ana\.pdf/);
   assert.match(text(await s.client.callTool({ name: 'submit_peer_review', arguments: { ...WORK, student_id: '6', comment: 'Nice' } })), /Ana[\s\S]*Lab report|Lab report[\s\S]*Ana/);
   await s.close();
@@ -245,10 +245,10 @@ test('find_recipients keeps to its limit, and topic and assignment lists carry t
   const show = async (name, args) => text(await s.client.callTool({ name, arguments: args }));
   assert.equal((await show('find_recipients', { search: 'P', limit: 3 })).match(/"P\d+"/g).length, 3);
   const topics = await show('list_topics', { course_id: '1' });
-  assert.match(topics, /"due_at": "2027-02-01/);
+  assert.match(topics, /"due_at":\s*"2027-02-01/);
   assert.doesNotMatch(topics, /LONG TEXT/);
   const work = await show('list_assignments', { course_id: '1' });
-  assert.match(work, /"score": 5/);
+  assert.match(work, /"score":\s*5/);
   assert.doesNotMatch(work, /MY WHOLE ESSAY/);
   await s.close();
 });

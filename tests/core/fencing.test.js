@@ -77,6 +77,7 @@ const PROSE = ['message', 'body', 'description', 'long_description', 'details', 
 /** Fake Canvas that plants a labelled line in every prose field of every answer, as an attacker could in real Canvas. */
 const planted = (base) => async (url, opts) => {
   const res = await base(url, opts);
+  if (!res.ok) return res; // a refusal is Canvas's own words
   const raw = await res.text();
   let data;
   try { data = JSON.parse(raw); } catch { return new Response(raw, { status: res.status, headers: res.headers }); }
@@ -93,7 +94,7 @@ const planted = (base) => async (url, opts) => {
 };
 
 test('every read tool keeps planted text inside a fence', { timeout: 120000 }, async () => {
-  const { client, built, dir, close } = await connect({ wrapFetch: planted });
+  const { client, built, dir, close } = await connect({ wrapFetch: planted, teacher: true });
   try {
     const { tools } = await client.listTools();
     const reg = new Map(built.registry.map((t) => [t.name, t]));

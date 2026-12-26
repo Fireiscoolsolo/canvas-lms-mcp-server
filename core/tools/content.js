@@ -7,6 +7,10 @@ export default function register(ctx) {
 
   const J = 'content';
 
+  /** What to say about a file or page the student can't open yet, or null. Canvas sends the reason, but no address. */
+  const lockedNote = (x, name) => (x.locked_for_user ? `"${name}" is locked${x.lock_explanation ? `: ${html2text(x.lock_explanation)}` : ', so it can\'t be opened yet.'}` : null);
+  const texts = new Map(); // the last few files read, so the next part of a long file isn't downloaded again
+
   get({ name: 'list_course_files', group: J, description: 'Files published in a course (slides, readings, handouts).', path: (a) => `/courses/${a.course_id}/files`, schema: { course_id: COURSE, search_term: z.string().optional(), content_types: z.array(z.string()).optional().describe('e.g. application/pdf'), limit: LIMIT }, params: (a) => ({ search_term: a.search_term, content_types: a.content_types, sort: 'created_at', order: 'desc' }), paginate: true, max: 200, fields: FILE_FIELDS });
   get({ name: 'list_folders', group: J, description: 'Folders in a course file tree.', path: (a) => `/courses/${a.course_id}/folders`, schema: { course_id: COURSE }, paginate: true, fields: ['id', 'name', 'full_name', 'parent_folder_id', 'files_count', 'folders_count', 'locked_for_user'] });
   get({ name: 'get_folder', group: J, description: 'Detail for one folder.', path: (a) => `/folders/${a.folder_id}`, schema: { folder_id: ID } });
@@ -45,7 +49,9 @@ export default function register(ctx) {
     schema: { file_id: ID, dest_dir: z.string().optional() },
     handler: async (a) => {
       const meta = await canvas.get(`/files/${a.file_id}`);
-      const saved = await saveDownload({ url: meta.url, dir: a.dest_dir || DOWNLOAD_DIR, name: meta.display_name || meta.filename || `file-${a.file_id}`, contentType: meta['content-type'] });
+      const name = meta.display_name || meta.filename || `file-${a.file_id}`;
+      if (!meta.url && lockedNote(meta, name)) return fail(lockedNote(meta, name));
+      const saved = await saveDownload({ url: meta.url, dir: a.dest_dir || DOWNLOAD_DIR, name, contentType: meta['content-type'] });
       return ok({ saved_to: saved.saved_to, bytes: saved.bytes, content_type: meta['content-type'] }, null, { links: [saved.link] });
     },
   });
@@ -59,18 +65,25 @@ export default function register(ctx) {
       max_chars: z.number().int().positive().optional(),
     },
     handler: async (a) => {
-      const meta = await canvas.get(`/files/${a.file_id}`);
+      const meta = await canvas.get(`/files/${a.file_id}`, null, { ttl: 0 });
       const name = meta.display_name || meta.filename || `file-${a.file_id}`;
+      if (!meta.url && lockedNote(meta, name)) return fail(lockedNote(meta, name));
       if (meta.size > MAX_FILE_BYTES) return fail(`"${name}" is ${Math.round(meta.size / 1048576)} MB, which is too big to read here (limit 25 MB). Use download_file to save it instead.`);
-      const bytes = await readFile(meta.url, MAX_FILE_BYTES, `"${name}"`);
-      let extracted;
-      try {
-        extracted = await extractFileText(bytes, { name, contentType: meta['content-type'], html2text });
-      } catch (e) {
-        return fail(e.message);
+      const key = `${a.file_id}|${meta.updated_at}|${meta.size}`;
+      let extracted = texts.get(key);
+      if (!extracted || Date.now() - extracted.at > 600000) {
+        const bytes = await readFile(meta.url, MAX_FILE_BYTES, `"${name}"`);
+        try {
+          extracted = { ...await extractFileText(bytes, { name, contentType: meta['content-type'], html2text }), at: Date.now() };
+        } catch (e) {
+          return fail(e.message);
+        }
+        texts.delete(key);
+        texts.set(key, extracted);
+        if (texts.size > 3) texts.delete(texts.keys().next().value);
       }
       const text = extracted.text.replace(/[ \t]+\n/g, '\n').trim();
-      const hasWords = /[A-Za-z0-9]{3}/.test(text.replace(/--- (Page|Slide) \d+ ---/g, ''));
+      const hasWords = /[\p{L}\p{N}]{2}/u.test(text.replace(/--- (Page|Slide) \d+ ---/g, ''));
       const start = Math.min(a.offset || 0, text.length);
       const chunk = text.slice(start, start + Math.min(a.max_chars || 30000, 100000));
       const next = start + chunk.length < text.length ? start + chunk.length : null;
@@ -90,16 +103,18 @@ export default function register(ctx) {
   tool({ name: 'create_folder', group: J, write: true, description: 'Create a folder in your personal Canvas storage.', schema: { name: z.string(), parent_folder_id: z.string().optional() }, handler: async (a) => ok(await canvas.post('/users/self/folders', { name: a.name, parent_folder_id: a.parent_folder_id })) });
 
   get({ name: 'list_pages', group: J, description: 'Wiki pages in a course.', path: (a) => `/courses/${a.course_id}/pages`, schema: { course_id: COURSE, search_term: z.string().optional(), limit: LIMIT }, params: (a) => ({ search_term: a.search_term, sort: 'updated_at', order: 'desc' }), paginate: true, fields: ['page_id', 'url', 'title', 'updated_at', 'published', 'front_page', 'html_url'] });
-  tool({ name: 'get_page_content', group: J, description: 'Read a course page as text. Page bodies are HTML and are converted and provenance-fenced.', schema: { course_id: COURSE, page_url: z.string().describe('Page url slug or page_id') }, handler: async (a) => { const p = await canvas.get(`/courses/${a.course_id}/pages/${encodeURIComponent(a.page_url)}`); return ok({ title: p.title, updated_at: p.updated_at, html_url: p.html_url, body: fence(html2text(p.body), `course page: ${p.title}`) }); } });
+  tool({ name: 'get_page_content', group: J, description: 'Read a course page as text. Page bodies are HTML and are converted and provenance-fenced.', schema: { course_id: COURSE, page_url: z.string().describe('Page url slug or page_id') }, handler: async (a) => { const p = await canvas.get(`/courses/${a.course_id}/pages/${encodeURIComponent(a.page_url)}`); if (!p.body && lockedNote(p, p.title)) return ok({ title: p.title, html_url: p.html_url, locked: lockedNote(p, p.title) }); return ok({ title: p.title, updated_at: p.updated_at, html_url: p.html_url, body: fence(html2text(p.body), `course page: ${p.title}`) }); } });
   get({ name: 'list_page_revisions', group: J, description: 'Revision history for a course page.', path: (a) => `/courses/${a.course_id}/pages/${encodeURIComponent(a.page_url)}/revisions`, schema: { course_id: COURSE, page_url: z.string() }, paginate: true });
   get({ name: 'get_page_revision', group: J, description: 'One historical revision of a course page.', path: (a) => `/courses/${a.course_id}/pages/${encodeURIComponent(a.page_url)}/revisions/${a.revision_id}`, schema: { course_id: COURSE, page_url: z.string(), revision_id: ID }, fenceFields: ['body'] });
 
-  get({ name: 'list_modules', group: J, description: 'Course modules with completion state and prerequisites.', path: (a) => `/courses/${a.course_id}/modules`, schema: { course_id: COURSE, limit: LIMIT }, params: () => ({ include: ['items'] }), paginate: true, fields: ['id', 'name', 'position', 'state', 'completed_at', 'unlock_at', 'prerequisite_module_ids', 'require_sequential_progress', 'items_count', 'published'] });
+  get({ name: 'list_modules', group: J, description: 'Course modules with completion state and prerequisites.', path: (a) => `/courses/${a.course_id}/modules`, schema: { course_id: COURSE, limit: LIMIT }, paginate: true, fields: ['id', 'name', 'position', 'state', 'completed_at', 'unlock_at', 'prerequisite_module_ids', 'require_sequential_progress', 'requirement_type', 'items_count', 'published'] });
   get({ name: 'get_module', group: J, description: 'One module with its items.', path: (a) => `/courses/${a.course_id}/modules/${a.module_id}`, schema: { course_id: COURSE, module_id: ID }, params: () => ({ include: ['items'] }) });
   get({ name: 'list_module_items', group: J, description: 'Items in a module with your completion requirement status.', path: (a) => `/courses/${a.course_id}/modules/${a.module_id}/items`, schema: { course_id: COURSE, module_id: ID, limit: LIMIT }, params: () => ({ include: ['content_details'] }), paginate: true, fields: ['id', 'title', 'type', 'content_id', 'html_url', 'url', 'completion_requirement', 'content_details', 'indent', 'published'] });
   get({ name: 'get_module_item', group: J, description: 'One module item.', path: (a) => `/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}`, schema: { course_id: COURSE, module_id: ID, item_id: ID }, params: () => ({ include: ['content_details'] }) });
-  tool({ name: 'mark_module_item_done', group: J, write: true, description: 'Mark a module item as done, satisfying a must_mark_done completion requirement.', schema: { course_id: COURSE, module_id: ID, item_id: ID }, handler: async (a) => ok(await canvas.put(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}/done`), 'Marked done.') });
-  tool({ name: 'mark_module_item_read', group: J, write: true, description: 'Mark a module item as viewed, satisfying a must_view completion requirement.', schema: { course_id: COURSE, module_id: ID, item_id: ID }, handler: async (a) => ok(await canvas.post(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}/mark_read`), 'Marked read.') });
+  const itemPath = (a) => `/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}`;
+  const tickPreview = (action) => async (a) => { const item = await canvas.get(itemPath(a)); return omitEmpty({ action, module_item: item.title, type: item.type, warning: 'Your teacher sees this in your progress, and it can\'t be undone here.' }); };
+  tool({ name: 'mark_module_item_done', group: J, write: true, confirm: true, preview: tickPreview('MARK this module item as done'), description: 'Mark a module item as done, satisfying a must_mark_done completion requirement.', schema: { course_id: COURSE, module_id: ID, item_id: ID }, handler: async (a) => ok(await canvas.put(`${itemPath(a)}/done`), 'Marked done.') });
+  tool({ name: 'mark_module_item_read', group: J, write: true, confirm: true, preview: tickPreview('MARK this module item as viewed, without opening it'), description: 'Mark a module item as viewed, satisfying a must_view completion requirement.', schema: { course_id: COURSE, module_id: ID, item_id: ID }, handler: async (a) => ok(await canvas.post(`${itemPath(a)}/mark_read`), 'Marked read.') });
   tool({ name: 'select_mastery_path', group: J, write: true, confirm: true,
     preview: async (a) => {
       const item = await canvas.get(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}`, { include: ['mastery_paths'] });
@@ -114,6 +129,7 @@ export default function register(ctx) {
     must_submit: () => 'Turn it in',
     must_contribute: () => 'Post in it',
     min_score: (r) => `Score at least ${r.min_score}`,
+    min_percentage: (r) => `Score at least ${r.min_percentage}%`,
   };
 
   tool({
@@ -158,6 +174,7 @@ export default function register(ctx) {
             next.push(omitEmpty({
               module: m.name, module_id: m.id, item_id: it.id, title: it.title, type: it.type,
               to_finish: (TO_FINISH[r.type] || (() => r.type))(r),
+              any_one_is_enough: m.requirement_type === 'one' ? 'Any one of these in this module is enough.' : undefined,
               due: d.due_at ? localize(d.due_at) : undefined, due_at: d.due_at, points_possible: d.points_possible,
               locked: locked || undefined,
               locked_until: locked ? [m.unlock_at && `opens ${localize(m.unlock_at)}`, waits.length && `finish ${waits.join(', ')} first`, d.lock_explanation && html2text(d.lock_explanation)].filter(Boolean).join('; ') || 'locked' : undefined,
@@ -184,7 +201,7 @@ export default function register(ctx) {
     name: 'get_media_captions', group: J,
     description: 'List caption/subtitle tracks available on a recorded lecture. Captions are the closest thing Canvas gives you to a lecture transcript.',
     schema: { media_id: z.string().describe('media_id from list_media_objects') },
-    handler: async (a) => ok(fenceProse(await canvas.get(`/media_objects/${a.media_id}/media_tracks`, { include: ['content', 'webvtt_content'] }), 'lecture captions')),
+    handler: async (a) => ok(fenceProse(await canvas.get(`/media_objects/${a.media_id}/media_tracks`, { include: ['content'] }), 'lecture captions')),
   });
   tool({
     name: 'download_media_captions', group: J, local: true,

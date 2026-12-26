@@ -104,13 +104,13 @@ test('grade tools: the course decides about weights, and the current grading per
   } });
   const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); return r.content[0].text; };
   const scenarios = await call('final_grade_scenarios', { course_id: '1', grading_period_id: '5' });
-  assert.match(scenarios, /"current_percent": 55/);
+  assert.match(scenarios, /"current_percent":\s*55/);
   assert.match(scenarios, /has its own scale, and Canvas didn't share it/);
   assert.equal(seen[0], '5');
-  assert.match(await call('compute_needed_score', { course_id: '1', target_percent: 50 }), /"current_percent": 55/);
+  assert.match(await call('compute_needed_score', { course_id: '1', target_percent: 50 }), /"current_percent":\s*55/);
   const grades = await call('get_all_grades');
-  assert.match(grades, /"grading_period": "Q2"/);
-  assert.match(grades, /"grading_period_score": 93/);
+  assert.match(grades, /"grading_period":\s*"Q2"/);
+  assert.match(grades, /"grading_period_score":\s*93/);
   assert.match(grades, /counts everything not graded yet as zero/);
   await close();
 });

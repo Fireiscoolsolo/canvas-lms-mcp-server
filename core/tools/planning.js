@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { gradeShares, isWeighted } from '../grade-calculators.js';
+import { safeFileName } from '../shared.js';
 
 export default function register(ctx) {
   const { folderLink, tool, canvas, ok, omitEmpty, fence, fenceProse, html2text, localize, relativeDue, iso, daysFromNow, sleep, COURSE, TOKEN, TZ, DOWNLOAD_DIR, activeCourses, me, parts, dueWork, calendarEvents, announcements, dayKey, addDays, state, BASE, saveDownload, downloadFolder, fail, friendly } = ctx;
@@ -362,16 +363,24 @@ export default function register(ctx) {
       const files = await canvas.paginate(`/courses/${a.course_id}/files`, { content_types: a.content_types }, { max: a.max_files || 50 });
       const course = await canvas.get(`/courses/${a.course_id}`);
       const dir = downloadFolder(a.dest_dir || path.join(DOWNLOAD_DIR, String(course.course_code || course.id).replace(/[^\w.-]/g, '_')));
+      // The course's own folders, so "Week 1/notes.pdf" and "Week 2/notes.pdf" don't end up side by side.
+      const folders = new Map((await canvas.paginate(`/courses/${a.course_id}/folders`, null, { max: 500 }).catch(() => []))
+        .map((f) => [String(f.id), String(f.full_name || '').split('/').slice(1).filter((x) => /[^.\s]/.test(x)).map((x) => safeFileName(x))]));
       const saved = [], failed = [];
+      let there = 0;
       for (const [i, f] of files.entries()) {
         progress(i, files.length, `Downloading ${f.display_name || f.filename}`);
         try {
-          const r = await saveDownload({ url: f.url, dir, name: f.display_name || f.filename || `file-${f.id}`, contentType: f['content-type'] });
-          saved.push({ file: path.basename(r.saved_to), bytes: r.bytes });
+          const name = f.display_name || f.filename || `file-${f.id}`;
+          const into = path.join(dir, ...(folders.get(String(f.folder_id)) || []));
+          const old = fs.statSync(path.join(into, safeFileName(name)), { throwIfNoEntry: false });
+          if (old && old.size === f.size && old.mtimeMs >= Date.parse(f.updated_at || 0)) { there += 1; continue; }
+          const r = await saveDownload({ url: f.url, dir: into, name, contentType: f['content-type'] });
+          saved.push({ file: path.relative(dir, r.saved_to), bytes: r.bytes });
         } catch (e) { failed.push({ file: f.display_name, error: e.message }); }
       }
       progress(files.length, files.length, 'Done');
-      return ok({ course: course.name, directory: dir, downloaded: saved.length, failed: failed.length, files: saved, failures: failed }, null, { links: saved.length ? [folderLink(dir, `${course.name} files`)] : [] });
+      return ok({ course: course.name, directory: dir, downloaded: saved.length, already_there: there || undefined, failed: failed.length, files: saved, failures: failed }, null, { links: saved.length ? [folderLink(dir, `${course.name} files`)] : [] });
     },
   });
 
