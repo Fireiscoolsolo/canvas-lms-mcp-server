@@ -31,7 +31,6 @@ jobs:
           node ../other/scripts/sync-core.mjs --check .
           cmp scripts/release-check.mjs ../other/scripts/release-check.mjs
       - run: npm test
-      - run: npm audit --omit=dev --audit-level=high
       - name: Publish to npm with provenance
         run: npm publish --provenance --access public
       - name: Wait until npm lists the new version

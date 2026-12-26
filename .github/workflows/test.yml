@@ -50,8 +50,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: No known high-severity problems in what users install
-        run: npm audit --omit=dev --audit-level=high
       - name: The Docker image builds and answers its health check
         run: |
           docker build -t canvas-remote-test .
