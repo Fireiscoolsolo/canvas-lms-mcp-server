@@ -308,3 +308,31 @@ test('the one script on the status page is allowed by its hash, and nothing else
   assert.ok(STATUS_CSP.includes(`'sha256-${crypto.createHash('sha256').update(scripts[0]).digest('base64')}'`));
   assert.doesNotMatch(STATUS_CSP, /script-src[^;]*unsafe-inline/);
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// The door to someone's Canvas account
+// ---------------------------------------------------------------------------------------------------------------
+
+test('/mcp refuses anyone who has not signed in', { timeout: 30000 }, async () => {
+  const s = await start('index.js', GOOD);
+  try {
+    assert.ok(s.ready, s.output());
+    const ask = (method, headers = {}) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: s.port, path: '/mcp', method, headers: { Host: 'demo.example.dev', 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers } }, (res) => {
+        let body = '';
+        res.on('data', (d) => { body += d; });
+        res.on('end', () => resolve({ status: res.statusCode, header: res.headers['www-authenticate'], body }));
+      });
+      req.on('error', reject);
+      req.end(method === 'POST' ? JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) : undefined);
+    });
+    for (const method of ['POST', 'DELETE']) {
+      for (const headers of [{}, { Authorization: 'Bearer made-up' }, { Authorization: `Bearer ${GOOD.CANVAS_MCP_PASSWORD}` }, { 'X-Cluster-Secret': GOOD.CANVAS_MCP_CLUSTER_SECRET }]) {
+        const r = await ask(method, headers);
+        assert.equal(r.status, 401, `${method} ${JSON.stringify(headers)}: ${r.body}`);
+        assert.match(r.header, /^Bearer .*resource_metadata=/, 'apps learn where to sign in');
+        assert.doesNotMatch(r.body, /"tools"/);
+      }
+    }
+  } finally { await s.stop(); }
+});
