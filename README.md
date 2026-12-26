@@ -10,7 +10,7 @@
 
 # Canvas LMS MCP: Remote Edition
 
-**Use Canvas from your AI assistant on any device: web, desktop and mobile. Always on, password-protected, with automatic failover across several computers.**
+**Use Canvas from your AI assistant on any device: web, desktop and mobile. It runs on your own computer, behind your own password, and another computer can take over when that one is off. Claude's free plan is enough.**
 
 242 tools · OAuth 2.1 · Status page · Phone alerts · ngrok or Cloudflare tunnel · Multi-computer failover
 
@@ -21,7 +21,7 @@
 [![Tests](https://github.com/Fireiscoolsolo/canvas-lms-mcp-server/actions/workflows/test.yml/badge.svg)](https://github.com/Fireiscoolsolo/canvas-lms-mcp-server/actions/workflows/test.yml)
 [![Free app for Windows and Mac](https://img.shields.io/badge/free%20app-Windows%20%7C%20Mac-5B4BDB)](https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/)
 [![Glama score](https://glama.ai/mcp/servers/Fireiscoolsolo/canvas-lms-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/Fireiscoolsolo/canvas-lms-mcp-server)
-[![GitHub stars](https://img.shields.io/github/stars/Fireiscoolsolo/canvas-lms-mcp-server?logo=github)](https://github.com/Fireiscoolsolo/canvas-lms-mcp-server/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/Fireiscoolsolo/canvas-lms-mcp-server?logo=github)](https://github.com/Fireiscoolsolo/canvas-lms-mcp-server)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A518-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-6E56CF)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -31,6 +31,9 @@
 [Website](https://fireiscoolsolo.github.io/canvas-lms-mcp-server/) · [Quick start](#quick-start) · [**Multi-device guide**](MULTI_DEVICE.md) · [Configuration](#configuration) · [Tools](#tools) · [Phone alerts](#phone-alerts) · [Security](#security) · [Changelog](CHANGELOG.md)
 
 </div>
+
+> [!IMPORTANT]
+> **Check this first.** In Canvas, open **Account → Settings** and look for **+ New Access Token**. No button? Then your school has turned it off for students, and this won't work for you.
 
 > [!TIP]
 > **Skip the terminal.** The free **[Canvas MCP Installer Assistant](https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/)** sets this up for Claude or the ChatGPT desktop app with pictures and a check after every step, or does every step for you. For Windows, and for Mac as a beta. **[Download for Windows](https://fireiscoolsolo.github.io/canvas-lms-mcp-local/download/?os=windows)** · **[Download for Mac](https://fireiscoolsolo.github.io/canvas-lms-mcp-local/download/?os=mac)**
@@ -44,10 +47,12 @@
 | | **Remote** (this repo) | [**Local**](https://github.com/Fireiscoolsolo/canvas-lms-mcp-local) |
 |---|---|---|
 | Works with | Any MCP client that supports remote servers, **on any device** | Claude Desktop, the ChatGPT desktop app and other MCP clients **on this computer** |
-| When it runs | Always on, in the background | Only while your AI app is open |
+| When it runs | In the background, while one of your computers is on and online | Only while your AI app is open |
 | You need | Node.js (or Docker), a Canvas token, an ngrok or Cloudflare account and a password | Node.js and a Canvas token |
 | Internet exposure | Public HTTPS address, password-protected | None |
 | Multiple computers | Automatic failover ([guide](MULTI_DEVICE.md)) | Install it separately on each one |
+
+**New to this? Start with Local.** It takes about 5 minutes instead of 20. Come back for Remote if you miss it on your phone.
 
 ## Highlights
 
@@ -121,7 +126,7 @@ From source, use `node cli.js <command>` instead.
 </details>
 
 ### 2. Create a Canvas token
-In Canvas, go to **Account → Settings → Approved Integrations → + New Access Token**. Canvas only shows the token once, so copy it right away.
+In Canvas, go to **Account → Settings → Approved Integrations → + New Access Token**. Canvas only shows the token once, so copy it right away. Canvas makes student tokens stop working after about a month and emails you a week before. Then make a new one and put it in `.env`.
 
 ### 3. Set up a tunnel
 **ngrok (default).** On Windows:
@@ -189,7 +194,7 @@ Start-ScheduledTask -TaskName CanvasSupervisor
 On a Mac, `install-service` creates a launch agent in `~/Library/LaunchAgents`. A Mac that sleeps stops serving, and another computer in your group takes over. To keep it awake while it's plugged in, turn on **Prevent automatic sleeping on power adapter when the display is off** (System Settings → Battery → Options; on a desktop Mac, System Settings → Energy).
 
 ### 7. Connect your AI app, on every device
-In your AI app's settings, add a **custom connector** (also called a *remote MCP server*) with the URL `https://<your-domain>/mcp`, then log in with your password. Apps that sync connectors to your account will show it on your phone and desktop too. Command-line and editor clients can add it as an **HTTP** MCP server with the same URL.
+In your AI app's settings, add a **custom connector** (also called a *remote MCP server*) with the URL `https://<your-domain>/mcp`, then log in with your password. In Claude, add it on the web or in Claude Desktop, and it's there on your phone too. The free plan allows one custom connector, so remove another one first if you have it. Command-line and editor clients can add it as an **HTTP** MCP server with the same URL.
 
 <details>
 <summary><b>ChatGPT desktop app</b></summary>
@@ -203,12 +208,12 @@ In your AI app's settings, add a **custom connector** (also called a *remote MCP
    | URL | `https://<your-domain>/mcp` |
    | Headers | `ngrok-skip-browser-warning` = `1` |
 
-3. Click **Save**, then **Authenticate** and log in with your password. Start a **new chat** to use it.
+3. Click **Save**, then **Authenticate** and log in with your password. Start a **new chat** to use it. If a normal chat doesn't show Canvas, try a **Codex** chat in the same app.
 
 The header skips the page ngrok's free plan shows before your server.
 </details>
 
-Then ask your assistant: **"Run test_connection."**
+Then ask your assistant: **"What's due this week?"** If it can't find Canvas, ask it to **run test_connection**.
 
 ## Status page
 
@@ -316,7 +321,7 @@ Apps that support MCP prompts and resources, such as Claude Desktop, show them i
 
 ## Phone alerts
 
-Because the Remote Edition is always on, it can tell you when something happens. On by default once you set a channel:
+Because the Remote Edition keeps running in the background, it can tell you when something happens. On by default once you set a channel:
 
 - **New grades** (several at once arrive as one summary)
 - **New announcements**
@@ -374,6 +379,9 @@ Only the computer that is serving sends alerts, and it remembers what it already
 
 This is a study and organization tool. It helps you see deadlines, understand your grades and plan your week. It never takes quizzes, and nothing is sent or submitted until you've seen a preview and confirmed it.
 
+- **AI can be wrong.** Check grades and deadlines in Canvas before you rely on them.
+- It's for college students, 18 and over: Claude is for adults only, and ChatGPT needs a parent's OK if you're under 18.
+- Instructure, the company behind Canvas, hasn't approved this project, and has [its own rules for tools that use Canvas](https://www.instructure.com/policies/canvas-api-policy).
 - Follow your school's academic integrity and acceptable-use policies. Some schools restrict personal API tokens or third-party tools.
 - Want to be sure nothing in Canvas changes? Set `CANVAS_ALLOW_WRITES=false` for read-only mode. Downloads still work, into your download folder.
 
@@ -400,19 +408,21 @@ More issues with several computers are covered in the [Multi-Device guide](MULTI
 **Restart cleanly** with `canvas-lms-mcp-remote restart`. Running an older version that doesn't know it? In PowerShell:
 ```powershell
 Stop-ScheduledTask -TaskName CanvasSupervisor -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'supervisor\.js|index\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'canvas-lms-mcp-(remote|server)|supervisor\.js --log-file' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Get-CimInstance Win32_Process -Filter "Name='ngrok.exe'" | Where-Object { $_.CommandLine -match ' 3939( |$)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-ScheduledTask -TaskName CanvasSupervisor
 ```
 On a Mac, in Terminal:
 ```bash
 launchctl unload ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
-pkill -f 'supervisor\.js|index\.js|canvas-lms-mcp-remote'; pkill ngrok
+pkill -f 'canvas-lms-mcp-(remote|server)|supervisor\.js --log-file'; pkill -f 'ngrok http .* 3939( |$)'
 launchctl load -w ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
 ```
+
+These lines only stop this server and its own ngrok. If you set `CANVAS_MCP_PORT`, put that number in place of `3939`.
 
 **Known limits:** a student token can't reach admin endpoints, gradebook history, course analytics or quiz statistics. `smart_search` is a Canvas beta feature and often returns 404. While the server is reached over the tunnel, apps get a preview before actions instead of a pop-up confirmation.
 
 ## License
 
-[MIT](LICENSE). This project isn't affiliated with Instructure.
+[MIT](LICENSE). Not affiliated with Instructure, Anthropic or OpenAI. Canvas is a trademark of Instructure, Inc.

@@ -3,41 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Canvas LMS MCP Server</title>
-<meta name="description" content="A self-hosted MCP server that gives your AI assistant full student access to Canvas LMS: 242 tools, OAuth-protected, works on every device.">
+<title>Canvas MCP Remote: your Canvas in Claude, on your phone too</title>
+<meta name="description" content="Ask Claude or ChatGPT what's due or what you need on the final, from your phone, your laptop or the web. Free, on your own computer, behind your own password.">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="icon.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Canvas LMS MCP: Remote Edition">
-<meta property="og:description" content="Canvas LMS in your AI assistant on every device. 242 student tools, password-protected, with automatic multi-computer failover.">
+<meta property="og:description" content="Ask Claude or ChatGPT what's due or what you need on the final, from your phone, your laptop or the web. Free, on your own computer.">
 <meta property="og:url" content="https://fireiscoolsolo.github.io/canvas-lms-mcp-server/">
 <meta property="og:image" content="https://fireiscoolsolo.github.io/canvas-lms-mcp-server/social-preview.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 <style>
 :root{
+  --on-accent:#fff;
   --bg:#fbfaf8; --surface:#ffffff; --surface-2:#f3f1ec; --text:#1c1b19; --muted:#6b675f;
-  --border:#e6e2d9; --accent:#e4572e; --accent-2:#f29e4c; --accent-soft:#fdebe4;
+  --border:#e6e2d9; --accent:#b93a10; --accent-2:#c8501a; --accent-soft:#fdebe4;
   --code-bg:#1d1c1a; --code-text:#f1ede4; --shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.06);
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
+    --on-accent:#121110;
     --bg:#121110; --surface:#1b1a18; --surface-2:#23211e; --text:#f1ede4; --muted:#a29d93;
     --border:#2f2c28; --accent:#ff6b42; --accent-2:#ffb366; --accent-soft:#2c1c16;
     --code-bg:#0b0a09; --code-text:#f1ede4; --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.35);
   }
 }
 :root[data-theme="dark"]{
+  --on-accent:#121110;
   --bg:#121110; --surface:#1b1a18; --surface-2:#23211e; --text:#f1ede4; --muted:#a29d93;
   --border:#2f2c28; --accent:#ff6b42; --accent-2:#ffb366; --accent-soft:#2c1c16;
   --code-bg:#0b0a09; --code-text:#f1ede4; --shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.35);
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Inter,system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
-code,pre{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace}
+code,pre{font-family:ui-monospace,Consolas,monospace}
 code{background:var(--surface-2);border:1px solid var(--border);padding:.1em .4em;border-radius:6px;font-size:.88em}
 .wrap{max-width:1080px;margin:0 auto;padding:0 16px}
 
@@ -50,8 +52,7 @@ nav .links a{color:var(--muted);font-size:.93rem;font-weight:500}
 nav .links a:hover{color:var(--text);text-decoration:none}
 .theme{background:none;border:1px solid var(--border);color:var(--text);border-radius:8px;width:34px;height:34px;cursor:pointer;font-size:15px}
 .brand,nav .links a{white-space:nowrap}
-@media (max-width:720px){nav .links a.hide-sm{display:none}nav .links{gap:14px}}
-@media (max-width:720px){nav .links{min-width:0;overflow-x:auto;scrollbar-width:none}table{display:block;overflow-x:auto}.tabs{flex-wrap:wrap}code{overflow-wrap:anywhere}}
+@media (max-width:720px){table{display:block;overflow-x:auto}.tabs{flex-wrap:wrap}code{overflow-wrap:anywhere}}
 
 .hero{padding:88px 0 64px;text-align:center;position:relative;overflow:hidden}
 .hero::before{content:"";position:absolute;inset:-40% -10% auto;height:520px;background:radial-gradient(closest-side,var(--accent-soft),transparent);z-index:-1}
@@ -144,39 +145,54 @@ footer{border-top:1px solid var(--border);padding:36px 0;color:var(--muted);font
 h3 .ico,.rule b .ico{margin-right:7px;color:var(--accent)}
 .card .ic .ico{width:24px;height:24px;vertical-align:0}
 .tip{font-size:.88rem;color:var(--muted);margin-top:10px}
+.btn.primary,.plan .badge:not(.alt),.step::before,.tabs button[aria-selected="true"],.host .st.on{color:var(--on-accent)}
+p a:not(.btn),li a,td a{text-decoration:underline}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:12px;top:12px;z-index:20;background:var(--surface);color:var(--text);padding:10px 16px;border-radius:8px;border:2px solid var(--accent)}
+.check-first{max-width:660px;margin:26px auto 0;padding:14px 18px;border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:10px;background:var(--surface);text-align:left;font-size:.95rem}
+details{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin:10px 0}
+summary{cursor:pointer;font-weight:600}
+details p{color:var(--muted);margin:10px 0 2px}
+details .tbl{margin-top:12px}
+@media (max-width:720px){nav{position:static}nav .wrap{height:auto;flex-wrap:wrap;gap:6px 16px;padding-top:10px;padding-bottom:10px}nav .links{margin-left:0;flex-wrap:wrap;overflow:visible;gap:6px 16px}}
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to the page</a>
 
 <div class="edition">You're viewing the <b>Remote Edition</b>. Only need it on one computer? <a href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/">See the simpler Local Edition →</a></div>
 
 <nav><div class="wrap">
-  <a class="brand" href="#"><img src="icon.png" alt="" width="28" height="28">Canvas MCP <span style="color:var(--accent)">Remote</span></a>
+  <a class="brand" href="#"><img src="icon-small.png" alt="" width="28" height="28">Canvas MCP <span style="color:var(--accent)">Remote</span></a>
   <div class="links">
     <a href="#compare" class="hide-sm">Remote vs Local</a>
-    <a href="#setup" class="hide-sm">Setup</a>
+    <a href="#setup">Setup</a>
+    <a href="#questions">Questions</a>
     <a href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/" class="hide-sm">The app</a>
     <a href="#multi">Multi-PC</a>
     <a href="#tools" class="hide-sm">Tools</a>
     <a href="#security" class="hide-sm">Security</a>
     <a href="https://github.com/Fireiscoolsolo/canvas-lms-mcp-server">GitHub</a>
-    <button class="theme" id="theme" aria-label="Toggle theme">◐</button>
+    <button class="theme" id="theme" aria-label="Dark mode" aria-pressed="false">◐</button>
   </div>
 </div></nav>
 
+<main id="main">
 <header class="hero"><div class="wrap">
-  <span class="pill">Remote Edition · <b>242 tools</b> · any device</span>
+  <span class="pill"><span>Free and open source · works with <b>Claude</b> on your phone</span></span>
   <h1>Your entire Canvas,<br><span class="grad">one question away.</span></h1>
-  <p class="lede">A self-hosted MCP server that gives your AI assistant full student access to Canvas LMS from your phone, laptop or the web. Always on, password-protected, with automatic failover across your computers.</p>
+  <p class="lede">Ask Claude or ChatGPT what's due this week or what you need on the final, from your phone, your laptop or the web. It runs on your own computer, behind your own password, and works while that computer is on. Claude's free plan is enough.</p>
   <div class="cta">
     <a class="btn primary" href="#setup">Get started →</a>
-    <a class="btn" href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/download/"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>Windows setup app</a>
+    <a class="btn" href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/download/"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>Setup app for Windows and Mac</a>
     <a class="btn" href="https://github.com/Fireiscoolsolo/canvas-lms-mcp-server">★ View on GitHub</a>
   </div>
-  <img class="demo" src="demo.svg" width="820" height="520" alt="Example chat: asking what score is needed on the final and what's due this week (sample data)">
+  <p class="check-first" id="check-first"><b>Check this first.</b> In Canvas, open <b>Account → Settings</b> and look for <b>+ New Access Token</b>. No button? Then your school has turned it off for students, and this won't work for you.</p>
+  <picture><source media="(max-width:600px)" srcset="demo-phone.svg" width="360" height="500"><img class="demo" src="demo.svg" width="820" height="520" alt="Example chat: asking what score is needed on the final and what's due this week (sample data)"></picture>
+  <p class="tip">The chat above uses sample data. AI can be wrong, so check grades and deadlines in Canvas before you rely on them.</p>
   <div class="stats">
-    <div class="stat"><b>237</b><span>tools</span></div>
-    <div class="stat"><b>15</b><span>tool groups</span></div>
+    <div class="stat"><b>242</b><span>tools</span></div>
+    <div class="stat"><b>16</b><span>tool groups</span></div>
     <div class="stat"><b>OAuth 2.1</b><span>password-gated</span></div>
     <div class="stat"><b>~1 min</b><span>failover</span></div>
   </div>
@@ -185,7 +201,7 @@ h3 .ico,.rule b .ico{margin-right:7px;color:var(--accent)}
 <section id="compare"><div class="wrap">
   <div class="eyebrow">Choose your edition</div>
   <h2>Remote or Local?</h2>
-  <p class="sub">Both editions have the same 242 tools. The difference is where you can use them.</p>
+  <p class="sub"><b>New to this? Start with Local.</b> Both have the same 242 tools, and Local is much quicker to set up. Come back for Remote if you miss it on your phone.</p>
   <div class="compare">
     <div class="plan here">
       <span class="badge">You are here</span>
@@ -193,10 +209,10 @@ h3 .ico,.rule b .ico{margin-right:7px;color:var(--accent)}
       <p>Best if you want Canvas everywhere.</p>
       <ul>
         <li>Web, desktop and mobile AI apps</li>
-        <li>Always on, in the background</li>
-        <li>Password-protected ngrok tunnel</li>
+        <li>Works from your phone while your computer is on and online</li>
+        <li>Behind your own password, through ngrok or Cloudflare</li>
         <li>Automatic failover across several computers</li>
-        <li>Set up in about 15 minutes</li>
+        <li>Set up in about 20 minutes</li>
       </ul>
     </div>
     <div class="plan">
@@ -204,10 +220,10 @@ h3 .ico,.rule b .ico{margin-right:7px;color:var(--accent)}
       <h3><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20l-2-4H4z"/></svg>Local</h3>
       <p>Best if you only need it on one computer.</p>
       <ul>
-        <li>Claude Desktop, the ChatGPT desktop app and other MCP clients</li>
+        <li>Claude Desktop, the ChatGPT desktop app, Cursor, VS Code and more</li>
         <li>Your AI app starts it automatically</li>
         <li>Nothing exposed to the internet</li>
-        <li>Needs only Node.js and a Canvas token</li>
+        <li>Needs a Canvas token, and for most apps Node.js (the Claude extension doesn't)</li>
         <li>Set up in about 5 minutes</li>
       </ul>
       <a class="btn" href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/">Go to Local Edition →</a>
@@ -222,10 +238,10 @@ h3 .ico,.rule b .ico{margin-right:7px;color:var(--accent)}
   <div class="grid">
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V12M10 20V7M16 20V4M22 20H2"/></svg></div><h3>Grade intelligence</h3><p>What-if scores, “what do I need on the final”, weighted breakdowns and which assignments move your grade most.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/><path d="M8 14h3M8 17h3"/></svg></div><h3>Smart planning</h3><p>Week-ahead view, semester snapshot, study priority ranking and every missing assignment across all courses in one call.</p></div>
-    <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg></div><h3>Safe submissions</h3><p>Submit text, links and files. Every write shows a dry-run preview first and only sends when confirmed.</p></div>
+    <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg></div><h3>Safe submissions</h3><p>Hand in text, links and files. Submitting, posting, messaging, uploading and deleting show a preview first.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-1 2V11.5A8.5 8.5 0 0 1 11.5 3h1A8.5 8.5 0 0 1 21 11.5z"/></svg></div><h3>Discussions & inbox</h3><p>Pull entire threads in one request, reply, and message instructors with recipient lookup.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg></div><h3>Content & archives</h3><p>Files, pages, modules, lecture captions and a full <code>.imscc</code> course export before access ends.</p></div>
-    <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 7l2 5"/><path d="M18.5 15A7 7 0 0 1 6 17l-2-5"/></svg></div><h3>Always on</h3><p>Runs in the background with optional failover between computers, over an ngrok or Cloudflare tunnel, or in Docker. One command sets it to start with your computer.</p></div>
+    <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 7l2 5"/><path d="M18.5 15A7 7 0 0 1 6 17l-2-5"/></svg></div><h3>Runs by itself</h3><p>Starts when you sign in to your computer and runs in the background, over an ngrok or Cloudflare tunnel, or in Docker. With a second computer, one takes over when the other is off.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14l4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0z"/></svg></div><h3>Status page</h3><p>Open <code>/status</code> on your address to see if the server is online, which computer is serving, and which apps are signed in, with a sign-out button for each.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg></div><h3>Phone alerts</h3><p>New grades, announcements, work due soon, new assignments and teacher comments, by ntfy, Discord, Telegram, Slack, Teams or Pushover, instantly or as a daily digest.</p></div>
   </div>
@@ -234,11 +250,11 @@ h3 .ico,.rule b .ico{margin-right:7px;color:var(--accent)}
 <section id="how"><div class="wrap">
   <div class="eyebrow">Architecture</div>
   <h2>How it fits together</h2>
-  <p class="sub">The server only listens on your own computer. A private tunnel with a password-protected login is the only way in.</p>
+  <p class="sub">The server runs on your own computer, and a tunnel gives it a public address. Anyone who has the address gets a login page, so your password is what protects your Canvas. Use the strong one the setup makes for you.</p>
   <div class="flow">
     <div class="node"><b>Your AI app</b><small>desktop · web · mobile</small></div>
     <div class="arrow">→</div>
-    <div class="node"><b>ngrok tunnel</b><small>HTTPS + OAuth</small></div>
+    <div class="node"><b>ngrok or Cloudflare</b><small>HTTPS + OAuth</small></div>
     <div class="arrow">→</div>
     <div class="node"><b>supervisor.js</b><small>keeps it alive · failover</small></div>
     <div class="arrow">→</div>
@@ -250,7 +266,7 @@ h3 .ico,.rule b .ico{margin-right:7px;color:var(--accent)}
 
 <section id="setup"><div class="wrap">
   <div class="eyebrow">Setup</div>
-  <h2>Up and running in about 10 minutes</h2>
+  <h2>Set it up in about 20 minutes</h2>
   <p class="sub">You need Node.js 18+ (22+ to read PDFs), a Canvas account and a free ngrok account (or a Cloudflare account with your own domain). Prefer containers? The repo has a <a href="https://github.com/Fireiscoolsolo/canvas-lms-mcp-server#docker">Docker setup</a>.</p>
   <div class="steps">
     <div class="step"><div>
@@ -263,19 +279,24 @@ canvas-lms-mcp-remote init</pre>
     </div></div>
     <div class="step"><div>
       <h3>Create a Canvas token</h3>
-      <p>In Canvas, go to <b>Account → Settings → Approved Integrations → + New Access Token</b>. Copy it right away, because Canvas only shows it once.</p>
+      <p>In Canvas, go to <b>Account → Settings → Approved Integrations → + New Access Token</b>. Copy it right away, because Canvas only shows it once. Student tokens stop working after about a month, and then you make a new one.</p>
     </div></div>
     <div class="step"><div>
       <h3>Set up ngrok</h3>
       <p>Install ngrok, add your authtoken, and claim a free static domain in the <a href="https://dashboard.ngrok.com">ngrok dashboard</a>.</p>
+<p>On Windows:</p>
 <pre><button class="copy">Copy</button>winget install --id Ngrok.Ngrok -e
 ngrok update
 ngrok config add-authtoken &lt;your-ngrok-token&gt;</pre>
       <p style="margin-top:10px">Don't skip <code>ngrok update</code>: the winget version is often too old for ngrok's free plan (<code>ERR_NGROK_121</code>).</p>
+      <p>On a Mac, with <a href="https://brew.sh">Homebrew</a>:</p>
+<pre><button class="copy">Copy</button>brew install ngrok
+ngrok config add-authtoken &lt;your-ngrok-token&gt;</pre>
+      <p style="margin-top:10px">On Linux, install it from <a href="https://ngrok.com/download">ngrok's download page</a>, then run the same last line.</p>
     </div></div>
     <div class="step"><div>
       <h3>Configure <code>.env</code></h3>
-      <p>Copy <code>.env.example</code> to <code>.env</code> and fill in your values. Then run <code>canvas-lms-mcp-remote rotate-password</code>, which makes a strong password for you. The server won't start with the example ones.</p>
+      <p>Open the <code>.env</code> file that <code>init</code> made in your folder and fill in your values. Then run <code>canvas-lms-mcp-remote rotate-password</code>, which makes a strong password for you. The server won't start with the example ones.</p>
 <pre><button class="copy">Copy</button>CANVAS_API_TOKEN=your_canvas_token
 CANVAS_BASE_URL=https://yourschool.instructure.com
 CANVAS_MCP_PUBLIC_URL=https://your-domain.ngrok-free.dev
@@ -291,11 +312,30 @@ canvas-lms-mcp-remote install-service</pre>
     </div></div>
     <div class="step"><div>
       <h3>Connect your AI app, on every device</h3>
-      <p>In your AI app's settings, add a <b>custom connector</b> (also called a <i>remote MCP server</i>) with the URL <code>https://&lt;your-domain&gt;/mcp</code> and log in with your password. Apps that sync connectors to your account will show it on your phone and desktop too. Then ask your assistant to run <code>test_connection</code>.</p>
+      <p>In your AI app's settings, add a <b>custom connector</b> (also called a <i>remote MCP server</i>) with the URL <code>https://&lt;your-domain&gt;/mcp</code> and log in with your password. In Claude, add it on the web or in Claude Desktop, and it's there on your phone too. The free plan allows one custom connector.</p>
+      <p>Then ask <b>“What's due this week?”</b> If it can't find Canvas, ask it to run <code>test_connection</code>.</p>
       <p style="margin-top:10px"><b>ChatGPT desktop app:</b> open <b>Settings → Plugins</b>, go to the <b>MCPs</b> tab and click <b>Add → Add MCP server</b>. Choose <b>Streamable HTTP</b>, paste the same URL, add the header <code>ngrok-skip-browser-warning</code> with the value <code>1</code>, and click <b>Save</b>. Then click <b>Authenticate</b> and log in with your password.</p>
       <p style="margin-top:10px">Command-line and editor clients: add an <b>HTTP</b> MCP server named <code>canvas</code> with the same URL.</p>
     </div></div>
   </div>
+</div></section>
+
+<section id="questions"><div class="wrap">
+  <div class="eyebrow">Before you start</div>
+  <h2>Good to know</h2>
+  <details open><summary>What does the AI company see?</summary><p>Whatever you ask about. Your grades, assignments and messages go from Canvas to your computer, and from there to the company behind your AI app, such as Anthropic or OpenAI. Your token isn't part of that, and nothing comes to me. The <a href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/privacy/">privacy page</a> lists who gets what.</p></details>
+  <details><summary>Do I have to pay for Claude or ChatGPT?</summary><div class="tbl"><table>
+      <tr><th>AI app</th><th>Plan</th><th>Edition</th></tr>
+      <tr><td>Claude on the web, on your computer and on your phone</td><td>Any plan. Free allows one custom connector, so remove another one first if you have it</td><td>Remote</td></tr>
+      <tr><td>Claude Desktop with the one-click extension</td><td>Claude's help page names no paid plan for it</td><td>Local</td></tr>
+      <tr><td>ChatGPT desktop app</td><td>Tried with Plus only</td><td>Local or Remote</td></tr>
+      <tr><td>chatgpt.com in your browser</td><td>Business, Enterprise and Edu workspaces only, and not on phones</td><td>Remote</td></tr>
+    </table></div>
+    <p>Checked in December 2026. AI companies change this often.</p></details>
+  <details><summary>Is this allowed?</summary><p>That's up to your school. Some schools don't allow personal Canvas tokens or outside tools, and your academic integrity rules still apply to what you do with AI. This can't take quizzes: that's blocked on purpose. Instructure, the company behind Canvas, hasn't approved this project, and has <a href="https://www.instructure.com/policies/canvas-api-policy">its own rules for tools that use Canvas</a>.</p></details>
+  <details><summary>Can it change things in my Canvas without asking?</summary><p>Submitting, posting, messaging, uploading and deleting show you a preview first. Small things that mostly only you see don't: marking something as read or done, stars, favorites, nicknames, to-do notes and your own calendar events. (Your teacher can see when a module item is marked done.) If your AI app can't ask you itself, the AI gets the preview and is told to ask you, so keep the app's own "ask before running" setting on. To block every change, set <code>CANVAS_ALLOW_WRITES=false</code>.</p></details>
+  <details><summary>How long does it keep working?</summary><p>Canvas makes student tokens stop after about a month. Canvas emails you a week before. Then you make a new token and put it in the same place.</p></details>
+  <details><summary>Who makes this, and who is it for?</summary><p>I'm a student too, and I make this in my free time. It's for college students, 18 and over: Claude is for adults only, and ChatGPT needs a parent's OK if you're under 18. Questions go to <a href="mailto:fireiscoolsolo@gmail.com">fireiscoolsolo@gmail.com</a>. Never send me your token, or anyone else. If you already did, delete it in Canvas under <b>Account → Settings</b>.</p></details>
 </div></section>
 
 <section id="app"><div class="wrap">
@@ -323,23 +363,25 @@ canvas-lms-mcp-remote install-service</pre>
   <div class="steps">
     <div class="step"><div>
       <h3>Install on the new computer</h3>
-<pre><button class="copy">Copy</button>git clone https://github.com/Fireiscoolsolo/canvas-lms-mcp-server.git
-cd canvas-lms-mcp-server
-npm install</pre>
+<pre><button class="copy">Copy</button>npm install -g canvas-lms-mcp-remote
+mkdir canvas-mcp
+cd canvas-mcp
+canvas-lms-mcp-remote init</pre>
     </div></div>
     <div class="step"><div>
       <h3>Use the same shared settings</h3>
-      <p>Create <code>.env</code> with the <b>same</b> <code>CANVAS_MCP_PUBLIC_URL</code>, <code>CANVAS_MCP_PASSWORD</code> and <code>CANVAS_MCP_CLUSTER_SECRET</code> as your first computer. Give each computer its own Canvas token so you can revoke one without breaking the others. Move secrets with a password manager or USB drive, never by email or cloud storage.</p>
+      <p>Fill in the new <code>.env</code> with the <b>same</b> <code>CANVAS_MCP_PUBLIC_URL</code>, <code>CANVAS_MCP_PASSWORD</code> and <code>CANVAS_MCP_CLUSTER_SECRET</code> as your first computer. Give each computer its own Canvas token so you can revoke one without breaking the others. Move secrets with a password manager or USB drive, never by email or cloud storage.</p>
     </div></div>
     <div class="step"><div>
       <h3>Use the same ngrok account</h3>
-<pre><button class="copy">Copy</button>winget install --id Ngrok.Ngrok -e
-ngrok update
-ngrok config add-authtoken &lt;same authtoken as computer A&gt;</pre>
+      <p>Install ngrok as in the main steps, with the same authtoken as the first computer.</p>
+<pre><button class="copy">Copy</button>ngrok config add-authtoken &lt;same authtoken as computer A&gt;</pre>
     </div></div>
     <div class="step"><div>
-      <h3>Start it at logon and verify</h3>
-      <p>Register the same <code>CanvasSupervisor</code> scheduled task, then check <code>supervisor.log</code>. You should see either <code>active and serving</code> or <code>already active and healthy — … starting in standby</code>. Both mean it's working.</p>
+      <h3>Start it and check</h3>
+<pre><button class="copy">Copy</button>canvas-lms-mcp-remote doctor
+canvas-lms-mcp-remote install-service</pre>
+      <p style="margin-top:10px">Then look in <code>supervisor.log</code>. You should see either <code>active and serving</code> or <code>already active and healthy — … starting in standby</code>. Both mean it's working.</p>
     </div></div>
     <div class="step"><div>
       <h3>Test failover</h3>
@@ -394,7 +436,7 @@ ngrok config add-authtoken &lt;same authtoken as computer A&gt;</pre>
 <section id="tools"><div class="wrap">
   <div class="eyebrow">Tools</div>
   <h2>242 tools in 16 groups</h2>
-  <p class="sub">Covers everything a student account can reach, plus <code>raw_canvas_request</code> for anything else.</p>
+  <p class="sub">Covers what a student account can do, except taking quizzes, which is blocked on purpose. <code>raw_canvas_request</code> reaches the rest.</p>
   <div class="tools">
     <div class="tool"><div class="top"><b>Content</b><span class="cnt">37</span></div><p>Files, pages, modules, captions, reading PDFs and slides, ePortfolios, exports</p></div>
     <div class="tool"><div class="top"><b>Identity</b><span class="cnt">28</span></div><p>Profile, token expiry, notification settings</p></div>
@@ -418,29 +460,35 @@ ngrok config add-authtoken &lt;same authtoken as computer A&gt;</pre>
 <section id="security"><div class="wrap">
   <div class="eyebrow">Security</div>
   <h2>Safe by design</h2>
-  <p class="sub">Your Canvas token never leaves your computer, and your assistant can't act without asking first.</p>
+  <p class="sub">Your token is only sent to your school's Canvas. Submitting, posting, messaging, uploading and deleting show a preview first.</p>
   <div class="grid">
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></div><h3>Confirmation gate</h3><p>Anything that sends, submits, posts or deletes shows a preview first and needs a one-time token, for that exact request.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 20 6v6c0 5-3.5 8-8 10-4.5-2-8-5-8-10V6z"/></svg></div><h3>Injection fencing</h3><p>Text other people wrote is wrapped in <code>CANVAS_CONTENT</code> markers and labelled as untrusted.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/></svg></div><h3>No quiz-taking</h3><p>Quiz attempt endpoints are deliberately left out and blocked.</p></div>
     <div class="card"><div class="ic"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="5"/><path d="m11.5 11.5 9-9L22 4l-3 3 2 2-3 3-2-2-4.5 4.5"/></svg></div><h3>OAuth 2.1</h3><p>Login is rate limited, access tokens last 1 hour and refresh tokens are replaced every time they're used.</p></div>
   </div>
-  <div class="note"><b>Keep private:</b> <code>.env</code>, <code>oauth-store.json</code> and <code>supervisor.log</code>. All three are already listed in <code>.gitignore</code>.</div>
+  <div class="note"><b>Keep private:</b> <code>.env</code> and its backups, <code>oauth-store.json</code>, <code>login-history.json</code>, <code>changes.jsonl</code> and <code>supervisor.log</code>. If you run it from source, <code>.gitignore</code> already keeps them out of git.</div>
 </div></section>
 
+</main>
+
 <footer><div class="wrap">
-  MIT licensed · Not affiliated with Instructure · <a href="https://github.com/Fireiscoolsolo/canvas-lms-mcp-server">Source</a> · <a href="https://github.com/Fireiscoolsolo/canvas-lms-mcp-server/blob/main/MULTI_DEVICE.md">Multi-device guide</a> · <a href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/">Local Edition</a>
+  Not affiliated with Instructure, Anthropic or OpenAI. Canvas is a trademark of Instructure, Inc. · <a href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/privacy/">Privacy</a> · <a href="mailto:fireiscoolsolo@gmail.com">fireiscoolsolo@gmail.com</a><br>
+  MIT licensed · <a href="https://github.com/Fireiscoolsolo/canvas-lms-mcp-server">Source</a> · <a href="https://github.com/Fireiscoolsolo/canvas-lms-mcp-server/blob/main/MULTI_DEVICE.md">Multi-device guide</a> · <a href="https://fireiscoolsolo.github.io/canvas-lms-mcp-local/">Local Edition</a>
 </div></footer>
 
 <script>
 (function(){
   var root=document.documentElement, btn=document.getElementById('theme');
-  try{var s=localStorage.getItem('theme'); if(s) root.setAttribute('data-theme',s);}catch(e){}
+  function dark(){return (root.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark';}
+  btn.setAttribute('aria-pressed',dark());
   btn.addEventListener('click',function(){
-    var cur=root.getAttribute('data-theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
-    var next=cur==='dark'?'light':'dark'; root.setAttribute('data-theme',next);
+    var next=dark()?'light':'dark'; root.setAttribute('data-theme',next); btn.setAttribute('aria-pressed',next==='dark');
     try{localStorage.setItem('theme',next);}catch(e){}
   });
+  // A link to a closed answer opens it.
+  function openAnswer(){var d=location.hash&&document.getElementById(location.hash.slice(1)); if(d&&d.tagName==='DETAILS') d.open=true;}
+  addEventListener('hashchange',openAnswer); openAnswer();
   document.querySelectorAll('.copy').forEach(function(b){
     b.addEventListener('click',function(){
       var t=b.parentElement.innerText.replace(/^Copy\s*/,'').replace(/^Copied!\s*/,'');

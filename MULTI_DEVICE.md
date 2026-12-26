@@ -68,16 +68,19 @@ Add an **HTTP** (Streamable HTTP) MCP server named `canvas` with the URL `https:
 Install [Node.js 18+](https://nodejs.org), then run:
 
 ```bash
-git clone https://github.com/Fireiscoolsolo/canvas-lms-mcp-server.git
-cd canvas-lms-mcp-server
-npm install
+npm install -g canvas-lms-mcp-remote
+mkdir canvas-mcp
+cd canvas-mcp
+canvas-lms-mcp-remote init
 ```
 
-Or install with npm: `npm install -g canvas-lms-mcp-remote`, then create an empty settings folder, `cd` into it and run `canvas-lms-mcp-remote init`. Run every later step from that folder instead of the repo folder.
+That folder is this computer's settings folder. Run every later step from it.
+
+Prefer the source? `git clone https://github.com/Fireiscoolsolo/canvas-lms-mcp-server.git`, then run `npm install` inside it. The repo folder is then your settings folder. Use the same way on every computer.
 
 ### Step 2: Bring over your settings safely
 
-Create `.env` in the repo folder with the **same** values as your first computer for the four shared settings:
+Fill in the `.env` that `init` made (from source, create it in the repo folder) with the **same** values as your first computer for the four shared settings:
 
 ```ini
 CANVAS_API_TOKEN=token_for_this_computer
@@ -232,16 +235,18 @@ Expected: `ok: True`, `tools: 242`, `auth_enabled: True`.
 
 ```powershell
 Stop-ScheduledTask -TaskName CanvasSupervisor -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'supervisor\.js|index\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'canvas-lms-mcp-(remote|server)|supervisor\.js --log-file' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Get-CimInstance Win32_Process -Filter "Name='ngrok.exe'" | Where-Object { $_.CommandLine -match ' 3939( |$)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 ```
 
 On a Mac, in Terminal:
 
 ```bash
 launchctl unload ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
-pkill -f 'supervisor\.js|index\.js|canvas-lms-mcp-remote'; pkill ngrok
+pkill -f 'canvas-lms-mcp-(remote|server)|supervisor\.js --log-file'; pkill -f 'ngrok http .* 3939( |$)'
 ```
+
+These lines only stop this server and its own ngrok. If you set `CANVAS_MCP_PORT`, put that number in place of `3939`.
 
 Within about 1.5 minutes on Cloudflare, or 6 on ngrok, the other computer's `supervisor.log` should show:
 
@@ -297,8 +302,8 @@ Repeat Steps 1–6 on that computer. There's no limit: one computer is active an
 
 ```powershell
 Stop-ScheduledTask -TaskName CanvasSupervisor -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'supervisor\.js|index\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'canvas-lms-mcp-(remote|server)|supervisor\.js --log-file' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Get-CimInstance Win32_Process -Filter "Name='ngrok.exe'" | Where-Object { $_.CommandLine -match ' 3939( |$)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Sleep -Seconds 1
 Start-ScheduledTask -TaskName CanvasSupervisor
 ```
@@ -307,7 +312,7 @@ On a Mac, in Terminal:
 
 ```bash
 launchctl unload ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
-pkill -f 'supervisor\.js|index\.js|canvas-lms-mcp-remote'; pkill ngrok
+pkill -f 'canvas-lms-mcp-(remote|server)|supervisor\.js --log-file'; pkill -f 'ngrok http .* 3939( |$)'
 sleep 1
 launchctl load -w ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
 ```

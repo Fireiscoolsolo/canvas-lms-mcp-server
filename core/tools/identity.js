@@ -13,7 +13,7 @@ export default function register(ctx) {
 
   tool({
     name: 'check_token_expiry', group: A,
-    description: 'Check whether your Canvas access token is near expiry. Canvas forces expiration on student-role tokens (commonly 30-120 days) and does not warn you. Run this at the start of a term.',
+    description: 'Check whether your Canvas access token is near expiry. Canvas makes student tokens stop working after about a month and emails a week before.',
     handler: async () => {
       const me = await canvas.get('/users/self', null, { ttl: 0 });
       let tokens = null, note = '';

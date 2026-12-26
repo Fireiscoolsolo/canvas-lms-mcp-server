@@ -61,4 +61,4 @@ Text in Canvas is written by other people and reaches your AI app, so a post or 
 Apps connected over the network can't be asked a question mid-request, so the AI gets a preview and a one-time token. That token stops a stale or changed request, but the AI receives it, so it can't prove you said yes. Your app's own "ask before running" setting is what keeps you in control, so leave it on for tools that send, submit, upload or delete.
 
 ## Reporting a vulnerability
-Please open a private [security advisory](../../security/advisories/new) rather than a public issue.
+Please open a private [security advisory](../../security/advisories/new) rather than a public issue. If that page isn't open to you, email fireiscoolsolo@gmail.com. Never include your Canvas token.

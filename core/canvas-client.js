@@ -88,7 +88,7 @@ export function explainStatus(status, url, body, { base = '' } = {}) {
   const settings = base ? `${base}/profile/settings` : 'Canvas > Account > Settings';
   const rateLimited = lower.includes('rate limit');
   if (tokenRejected(status, body)) {
-    return `Your Canvas token was rejected: it expired, was deleted, or was copied wrong. Canvas makes student tokens expire (often after 30 to 120 days). Make a new one at ${settings} (Approved Integrations, + New Access Token) and put it in your AI app's Canvas settings. On Windows, the free Installer Assistant's Auto update can swap it everywhere at once. ${where}`;
+    return `Your Canvas token was rejected: it expired, was deleted, or was copied wrong. Canvas makes student tokens stop working after about a month. Make a new one at ${settings} (Approved Integrations, + New Access Token) and put it in your AI app's Canvas settings. On Windows, the free Installer Assistant's Auto update can swap it everywhere at once. ${where}`;
   }
   if (status === 429 || (status === 403 && rateLimited)) {
     return `Canvas is rate-limiting requests right now. Wait a minute and try again; this server already slows itself down. ${where}`;
