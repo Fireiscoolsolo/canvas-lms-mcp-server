@@ -8,6 +8,17 @@ All notable changes to `canvas-lms-mcp-remote`. The tools are shared with the Lo
 ### Upgrade
 Update every computer in your group on the same day. Sign-ins are now saved as hashes, which 1.5.0 and older can't read, so an older computer that takes over signs everyone out.
 
+### New
+- **Two new tools, 244 in all:** `list_open_work` (everything you still owe, in every course) and `read_module` (a whole module in one go).
+- **Courses by name.** "Biology" or "BIO 101" works wherever a tool asks for a course.
+- **More to read.** Scans and photos come through as pictures. Notebooks, spreadsheets, RTF, OpenDocument and e-books are read, captions become a transcript with times, and Word and PowerPoint keep their tables, notes, equations and slide order.
+- **Twelve new prompts**, among them exams, flashcards, summarizing a lecture, catching up when you're behind, start of term, group projects, peer reviews and bringing a grade back up.
+- **Grades and planning.** Several pretend scores at once, GPA with earlier terms and your school's own points, and study plans that make time for missing work and replace the blocks they made before.
+- **Hand in several files at once,** with files already in Canvas, and get a receipt back.
+- **Pages, files and announcements** can be attached from your AI app's attach menu.
+- **Keep a finished course.** `download_all_course_files` with `include_coursework` also saves your own work, scores and comments as one readable page.
+- `CANVAS_ALLOW_WRITES=personal` allows only the changes nobody else sees.
+
 ### Fixed
 - **Alerts no longer go quiet when the Canvas token stops working.** After two refusals you get one alert that says so.
 - Alerts: the same grade isn't repeated when Canvas can't save what was sent; office hours, notes and announcements aren't called "not submitted yet"; a quiz and an assignment with the same number are both announced; the summary gets tomorrow right when the clocks change, and isn't sent hours late; a channel that stopped working is named in the log and on the status page.
@@ -18,8 +29,22 @@ Update every computer in your group on the same day. Sign-ins are now saved as h
 - An app that lost its connection during a refresh stays signed in. Signing an app out keeps its registration, so it asks for the password again instead of failing. Apps with a secret no longer stop after 30 days.
 - A tool call in progress is finished before the server stops or hands over.
 - ngrok from the Microsoft Store is found, a Linux folder with a space in its name works, and a password with quotes in it is saved as shown.
+- **Grades the way Canvas counts them:** group weights, dropped scores, extra credit, excused work and pass/fail courses.
+- **Dates in your own time zone.** Today ends at 11:59 PM, also when the clocks change. Work that is excused, graded or checked off isn't planned or counted, and announcements aren't "due".
+- **A clear note when Canvas refuses something.** A part that couldn't be read is named and its number left out, and a refused token is an error, never "nothing due".
+- "What's new" reads on until your last check, and says when it had to stop.
+- Teacher text keeps its question numbers, powers, code and lists. Files in any alphabet are read.
+- Search finds words in any order and the words students use, covers the syllabus and modules, and says what it couldn't read.
+- A group discussion post goes to your own group, and the note to your teacher arrives where Canvas shows it.
+- Group pages and discussions work like a course's, and files are found when a course hides its Files page.
+- Several courses are read side by side, a file is downloaded once, and the tool list is about a tenth shorter.
 
 ### Security
+- **The question before a change shows everything:** the whole message, every person, the group and the course. A question that fails, times out or is answered after Stop sends nothing.
+- Work Canvas wouldn't count is refused before anything is uploaded.
+- The token never shows up in an error. Files that hold this server's token or other sign-ins are never uploaded.
+- Ticking off a module item asks first, because the teacher can see it.
+- `cross-spawn` and `hono` are updated.
 - Tokens are saved as hashes. Calls between your computers are signed, so the cluster secret no longer travels through the tunnel. ngrok no longer keeps a readable copy of requests on the computer.
 - Sign-in and lockout alerts are on by default once an alert channel is set. Many wrong passwords from different addresses slow every try down.
 - The login page warns about look-alike letters in an app's name and says what the app will be able to do.
