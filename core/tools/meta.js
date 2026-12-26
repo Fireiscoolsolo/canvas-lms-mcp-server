@@ -1,29 +1,48 @@
 // Meta. Registered by core/index.js; ctx carries the shared client, helpers and config.
 import { z } from 'zod';
-import { PROFILES, profileIncludes, profileChoices } from '../profiles.js';
+import { PROFILES, profileIncludes } from '../profiles.js';
+
+// What students say, and the words the tools use for it.
+const SAME = { turn: ['submit'], hand: ['submit'], homework: ['assignment'], work: ['assignment', 'submission'], late: ['missing', 'overdue'], email: ['message'], mail: ['message'], message: ['conversation'], teacher: ['message', 'instructor'], project: ['group'], pdf: ['file'], score: ['grade'], mark: ['grade'], test: ['quiz'], exam: ['quiz'], class: ['course'], professor: ['teacher', 'instructor'], prof: ['teacher', 'instructor'], instructor: ['teacher'], essay: ['submit', 'assignment'], paper: ['submit', 'assignment'], midterm: ['exam'], failing: ['grade'], pass: ['grade'], schedule: ['calendar'], timetable: ['calendar'], slide: ['read', 'file'], textbook: ['read', 'file'], chapter: ['module', 'read'], zoom: ['conference'], classmate: ['people'], reminder: ['note'], remind: ['note'], summarize: ['read'], study: ['plan', 'read'] };
+const SMALL_WORDS = new Set(['a', 'an', 'the', 'to', 'in', 'on', 'of', 'for', 'my', 'me', 'i', 'and', 'or', 'is', 'do', 'how', 'what', 'with', 'from', 'all', 'it']);
+const wordsOf = (s) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** The tools that match most of the words in `q`, in any order, best first. A word in a tool's name counts for more. */
+function rankTools(tools, q) {
+  if (!q) return tools;
+  const wanted = wordsOf(q).filter((w) => !SMALL_WORDS.has(w)).map((w) => { const stem = w.length > 3 ? w.replace(/s$/, '') : w; return { stem, same: SAME[stem] || [] }; });
+  const scored = tools.map((t) => {
+    const name = wordsOf(t.name.replace(/_/g, ' '));
+    const about = wordsOf(t.description);
+    const has = (words, stem) => words.some((w) => w.startsWith(stem));
+    let hits = 0;
+    let points = t.name === q ? 100 : t.name.includes(q) ? 20 : 0;
+    for (const { stem, same } of wanted) {
+      const worth = has(name, stem) ? 5 : same.some((s) => has(name, s)) ? 4 : has(about, stem) ? 2 : same.some((s) => has(about, s)) ? 1 : 0;
+      if (worth) hits++;
+      points += worth;
+    }
+    return { t, hits: points >= 20 ? Math.max(hits, wanted.length) : hits, points };
+  });
+  const most = Math.max(0, ...scored.map((s) => s.hits));
+  return most ? scored.filter((s) => s.hits === most).sort((x, y) => y.points - x.points).map((s) => s.t) : [];
+}
 
 export default function register(ctx) {
-  const { tool, canvas, ok, fail, TOKEN, BASE, API, ALLOW_WRITES, PROFILE, TZ, CACHE_TTL, DOWNLOAD_DIR, SERVER_NAME, SERVER_VERSION, registry, leftOut, catalog, skipped, unknownNames, tokenWatch, localize, cfg, state, elicitation, changeLog } = ctx;
+  const { tool, canvas, ok, fail, TOKEN, BASE, API, ALLOW_WRITES, PROFILE, TZ, CACHE_TTL, DOWNLOAD_DIR, SERVER_NAME, SERVER_VERSION, registry, leftOut, howToSwitch, SWITCH, catalog, skipped, unknownNames, tokenWatch, localize, cfg, state, elicitation, changeLog } = ctx;
 
   const O = 'meta';
 
   const inProfiles = (t) => PROFILES.filter((p) => profileIncludes(p, t)).map((p) => p.id);
   const profileFacts = { profile: PROFILE, profile_number: cfg.profileNumber, profile_title: cfg.profileTitle };
-  const SWITCH = `set CANVAS_PROFILE to one name or number (${profileChoices()}) where this server's settings are (the AI app's Canvas settings, or .env for the Remote server), then restart the AI app (for Remote: canvas-lms-mcp-remote restart)`;
-  /** One plain sentence on how to turn on what the given reasons switched off. */
-  const howToSwitch = (reasons) => [
-    reasons.has('profile') && `The ${cfg.profileTitle} profile leaves some tools out: to turn them on, ${SWITCH}.`,
-    reasons.has('writes') && 'CANVAS_ALLOW_WRITES=false turns off every tool that changes Canvas.',
-    reasons.has('disabled') && 'CANVAS_DISABLE_TOOLS leaves some out.',
-    reasons.has('filter') && 'CANVAS_TOOLS only turns on the groups and tools it names.',
-  ].filter(Boolean).join(' ');
-  const writesOffBecause = () => (ALLOW_WRITES ? undefined
+  // Raw changes can be anything, so "only what I alone see" can't be promised for them.
+  const canChange = ALLOW_WRITES && !cfg.personalOnly;
+  const writesOffBecause = () => (cfg.personalOnly ? 'CANVAS_ALLOW_WRITES is personal: only changes nobody else sees are on' : ALLOW_WRITES ? undefined
     : cfg.writesSetting ? `the ${cfg.profileTitle} profile only reads` : 'CANVAS_ALLOW_WRITES is false');
 
   tool({
     name: 'raw_canvas_request', group: O,
-    description: 'Escape hatch: call almost any Canvas API endpoint directly, including anything this server does not wrap. GET needs no confirmation; POST/PUT/DELETE are gated by CANVAS_ALLOW_WRITES and need confirmation.',
-    confirm: (a) => a.method !== 'GET' && ALLOW_WRITES,
+    ...(canChange ? { confirm: (a) => a.method !== 'GET' } : { summary: true, description: 'Read any Canvas REST API address the other tools don\'t cover. Read-only: changes are switched off in this server\'s settings. Requests only go to your Canvas, inside /api/v1.' }),
     preview: async (a) => {
       canvas.check(a.method, a.path, a.params);
       return { action: `${a.method} ${a.path}`, method: a.method, path: a.path, params: a.params, body: a.body };
@@ -39,8 +58,8 @@ export default function register(ctx) {
     handler: async (a) => {
       const m = a.method.toUpperCase();
       canvas.check(m, a.path, a.params);
-      if (m !== 'GET' && !ALLOW_WRITES) {
-        return fail(cfg.writesSetting
+      if (m !== 'GET' && !canChange) {
+        return fail(cfg.personalOnly ? 'CANVAS_ALLOW_WRITES=personal leaves out direct changes, because others could see them. Set it to true to use them.' : cfg.writesSetting
           ? `Write methods are off because the ${cfg.profileTitle} profile (CANVAS_PROFILE=${PROFILE}) only reads. Pick a profile that can make changes to use them.`
           : 'Write methods are disabled. Set CANVAS_ALLOW_WRITES=true to enable.');
       }
@@ -57,19 +76,20 @@ export default function register(ctx) {
 
   tool({
     name: 'search_tools', group: O, offline: true,
-    description: 'Search the tools this server exposes by keyword. Useful because the tool surface is large.',
     schema: { query: z.string().optional(), group: z.string().optional() },
     handler: async (a) => {
-      const q = (a.query || '').toLowerCase();
-      const matches = (t) => (!a.group || t.group === a.group) && (!q || t.name.includes(q) || t.description.toLowerCase().includes(q));
-      const rows = registry.filter(matches);
+      const q = (a.query || '').trim().toLowerCase();
+      const inGroup = (t) => !a.group || t.group === a.group;
+      const rows = rankTools(registry.filter(inGroup), q);
       // Only a real search lists what is switched off: a list of everything would be mostly tools that aren't there.
-      const off = q || a.group ? leftOut.filter(matches) : [];
+      const off = q || a.group ? rankTools(leftOut.filter(inGroup), q) : [];
+      const shown = a.group ? rows : q ? rows.slice(0, 15) : [];
       return ok({
         total_registered: registry.length, matches: rows.length,
         profile: { id: PROFILE, number: cfg.profileNumber, title: cfg.profileTitle },
-        groups: [...new Set(registry.map((t) => t.group))],
-        tools: rows.map((t) => ({ name: t.name, group: t.group, write: t.write, confirm_required: t.confirm, in_profiles: inProfiles(t), description: t.description.slice(0, 140) })),
+        groups: q || a.group ? undefined : [...new Set(registry.map((t) => t.group))].map((g) => ({ group: g, tools: registry.filter((t) => t.group === g).length })),
+        next: q || a.group ? undefined : 'Search with a few words (query), or name a group to see all its tools.',
+        tools: q || a.group ? shown.map((t) => ({ name: t.name, group: t.group, write: t.write || undefined, confirm_required: t.confirm || undefined, description: /^.{0,130}(?=\s|$)/s.exec(t.description)[0] })) : undefined,
         switched_off: off.length ? off.slice(0, 20).map((t) => ({ name: t.name, group: t.group, why: t.why, in_profiles: inProfiles(t) })) : undefined,
         switched_off_total: off.length > 20 ? off.length : undefined,
         how_to_switch: off.length ? howToSwitch(new Set(off.map((t) => t.why))) : undefined,
@@ -79,7 +99,6 @@ export default function register(ctx) {
 
   tool({
     name: 'test_connection', group: O,
-    description: 'Verify the token, base URL and permissions end to end. Run this first if anything is failing.',
     handler: async () => {
       const results = {};
       try { const me = await canvas.get('/users/self', null, { ttl: 0 }); results.identity = { ok: true, id: me.id, name: me.name }; }
@@ -93,7 +112,7 @@ export default function register(ctx) {
       const token = await tokenWatch.check();
       return ok({
         base_url: BASE, api_root: API, writes_enabled: ALLOW_WRITES, ...profileFacts,
-        tools_registered: registry.length, tools_skipped: skipped(), timezone: TZ,
+        tools_registered: registry.length, tools_skipped: skipped(), timezone: TZ, timezone_problem: cfg.tzProblem,
         token: token?.expires_at ? { expires: localize(token.expires_at), days_left: Math.floor((new Date(token.expires_at) - Date.now()) / 86400000) } : token ? { expires: 'never' } : 'Could not read the token\'s expiry (your school may hide it).',
         rate_limit: { last_cost: canvas.lastCost, remaining: canvas.lastRemaining },
         checks: results,
@@ -103,7 +122,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_change_log', group: O, offline: true,
-    description: 'What this server changed in Canvas, newest first: when, which tool, which course or item, whether it went through, and how it was confirmed.',
     schema: { limit: z.number().int().positive().max(200).optional().describe('How many changes to show. Default 25.') },
     handler: async (a) => {
       const changes = changeLog.read(a.limit || 25).map((e) => ({ when: localize(e.at), at: e.at, tool: e.tool, outcome: e.outcome, confirmed_by: e.confirmed_by, ids: e.ids }));
@@ -118,7 +136,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_server_config', group: O, offline: true,
-    description: 'Show how this server is configured and what is enabled, without revealing the token.',
     handler: async () => ok({
       server: SERVER_NAME, version: SERVER_VERSION,
       base_url: BASE || '(unset)', api_root: API || '(unset)',

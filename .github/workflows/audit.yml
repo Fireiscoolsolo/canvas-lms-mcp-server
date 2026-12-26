@@ -1,0 +1,21 @@
+# Looks for known problems in what users install, every Monday and whenever the dependencies change. It's on its own so
+# that a new advisory doesn't stop unrelated work. GitHub emails you when it fails; `npm audit fix` usually fixes it.
+name: Audit
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  pull_request:
+    paths: [package.json, package-lock.json]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm audit --omit=dev --audit-level=high

@@ -9,11 +9,14 @@ docs
 *.log
 *.log.*
 *.flag
-oauth-store.json
+oauth-store.json*
 login-history.json
 alerts-state.json
 supervisor-state.json
 state.json
+*.jsonl
+*.tmp
+.gitattributes
 canvas-downloads
 Dockerfile
 docker-compose.yml

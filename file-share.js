@@ -33,7 +33,8 @@ export function createFileShare({ publicUrl, ttlMs = 3600000, now = () => Date.n
       return;
     }
     res.set('Cache-Control', 'private, no-store');
-    res.download(s.file, s.name);
+    // The settings folder can be ~/.canvas-mcp, which Express would hide. The link's random key decides who may read it.
+    res.download(s.file, s.name, { dotfiles: 'allow' });
   }
 
   return { link, handler, size: () => shares.size };

@@ -67,7 +67,7 @@ test('HTML becomes readable text that keeps structure', () => {
   assert.match(t, /^- Bring goggles$/m);
   assert.match(t, /\| Part \| Points \|\n\| --- \| --- \|\n\| Data \| 10 \|/);
   assert.match(t, /\[image: Diagram\]/);
-  assert.match(t, /\[embedded content: Lecture\]/);
+  assert.match(t, /\[embedded content: Lecture, https:\/\/video\.example\/1\]/);
   assert.ok(!t.includes('evil'));
   assert.ok(t.endsWith('—'));
 });
@@ -111,7 +111,7 @@ test('.ics files follow the calendar format', () => {
   assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
   assert.match(ics, /DTSTART:20261107T042900Z\r\nDTEND:20261107T045900Z/);
   assert.match(ics, /SUMMARY:Due: Essay\\; draft\\, v2 \(ENG\)/);
-  assert.match(ics, /TRIGGER:-PT60M/);
+  assert.match(ics, /TRIGGER;RELATED=END:-PT60M/);
   assert.match(ics, /UID:assignment-5@s\.example\.edu/);
   for (const line of fold(`DESCRIPTION:${'é'.repeat(100)}`).split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75);
 });
@@ -162,14 +162,23 @@ test('the token can come from the environment, a file, or the password store', (
   const f = path.join(os.tmpdir(), `canvas-token-${process.pid}.txt`);
   fs.writeFileSync(f, 'from-file\n');
   try {
-    assert.deepEqual(resolveToken({ CANVAS_API_TOKEN_FILE: f }), { token: 'from-file', tokenSource: 'file' });
+    assert.deepEqual(resolveToken({ CANVAS_API_TOKEN_FILE: f }), { token: 'from-file', tokenSource: 'file', tokenFile: f });
   } finally {
     fs.rmSync(f);
   }
   assert.match(resolveToken({ CANVAS_API_TOKEN_FILE: path.join(os.tmpdir(), 'nope', 'x') }).tokenError, /Couldn't read CANVAS_API_TOKEN_FILE/);
   assert.deepEqual(resolveToken({ CANVAS_TOKEN_STORE: 'keychain' }, { readStore: () => 'from-store' }), { token: 'from-store', tokenSource: 'keychain' });
   assert.match(resolveToken({ CANVAS_TOKEN_STORE: 'keychain' }, { readStore: () => '' }).tokenError, /No Canvas token is saved/);
+  const asked = [];
+  const readStore = (where) => { asked.push(where?.account); return 'x'; };
+  resolveToken({ CANVAS_TOKEN_STORE: 'keychain' }, { readStore });
+  resolveToken({ CANVAS_TOKEN_STORE: 'keychain', CANVAS_ACCOUNT: 'college' }, { readStore });
+  assert.deepEqual(asked, ['canvas', 'canvas-college'], 'a second school has a token of its own');
   const cfg = readConfig({ CANVAS_TOOLS: 'Grades, planner', CANVAS_DISABLE_TOOLS: 'inbox' });
   assert.deepEqual([...cfg.tools], ['grades', 'planner']);
   assert.ok(cfg.disabled.has('inbox'));
+});
+
+test('a download folder the Claude extension left empty means the usual one', () => {
+  assert.equal(readConfig({ CANVAS_DOWNLOAD_DIR: '${user_config.download_dir}' }, { defaultDownloadDir: os.tmpdir() }).downloadDir, os.tmpdir());
 });

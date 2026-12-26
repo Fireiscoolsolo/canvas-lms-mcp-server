@@ -1,18 +1,13 @@
 ---
 name: Bug report
-about: Something isn't working
+about: Something gives a wrong answer or an error
 labels: bug
 ---
 
-**What happened?**
+<!-- Never paste your Canvas token, your school's address or a classmate's name. -->
 
-**What did you expect?**
+**What did you ask or do?**
 
-**Which tool, and what arguments did you use?**
+**What happened, and what did you expect?** Copy the error if there is one.
 
-**Relevant log lines** (remove your token, domain, school site and hostname first)
-
-```
-```
-
-**Environment:** OS, Node version, `CANVAS_PROFILE`, and whether you use one or two computers
+**Your setup:** which AI app, and what `canvas-lms-mcp-remote doctor` prints, without your address and name.

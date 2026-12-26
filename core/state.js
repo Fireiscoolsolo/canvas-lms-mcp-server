@@ -25,6 +25,7 @@ export function createStateStore(dir) {
     file,
     get: (key) => load()[key],
     set(key, value) {
+      if (file) data = null; // another server may have written since: keep its entries
       const d = load();
       d[key] = value;
       if (!file) return;

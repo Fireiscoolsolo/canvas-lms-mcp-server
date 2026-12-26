@@ -1,6 +1,8 @@
 // iCalendar (.ics) files of Canvas deadlines, for importing into Google Calendar, Apple Calendar or Outlook.
 // Pure: takes events, returns text (RFC 5545: CRLF lines, escaped text, lines folded at 75 bytes).
 
+import { addDays } from './format.js';
+
 const pad = (n) => String(n).padStart(2, '0');
 const utc = (d) => {
   const x = new Date(d);
@@ -24,8 +26,9 @@ export function fold(line) {
 }
 
 /**
- * events: [{ uid, title, start, end?, description?, url?, location? }] with Date or ISO times.
- * remindMinutes adds a reminder that many minutes before each event (0 for none).
+ * events: [{ uid, title, start, end?, allDay?, deadline?, description?, url?, location? }] with Date or ISO times.
+ * allDay is a day such as "2026-11-07". remindMinutes adds a reminder that long before each deadline (0 for none); other
+ * events, such as class meetings, get none.
  */
 export function buildIcs(events, { name = 'Canvas deadlines', now = new Date(), remindMinutes = 0 } = {}) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//canvas-lms-mcp//deadlines//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', `X-WR-CALNAME:${escapeText(name)}`];
@@ -33,16 +36,18 @@ export function buildIcs(events, { name = 'Canvas deadlines', now = new Date(), 
     if (!e.start) continue;
     const start = new Date(e.start);
     const end = e.end ? new Date(e.end) : new Date(start.getTime() + 30 * 60000);
+    const day = (d) => d.replaceAll('-', '');
     lines.push('BEGIN:VEVENT',
       `UID:${escapeText(e.uid)}`,
       `DTSTAMP:${utc(now)}`,
-      `DTSTART:${utc(start)}`,
-      `DTEND:${utc(end)}`,
+      e.allDay ? `DTSTART;VALUE=DATE:${day(e.allDay)}` : `DTSTART:${utc(start)}`,
+      e.allDay ? `DTEND;VALUE=DATE:${day(addDays(e.allDay, 1))}` : `DTEND:${utc(end)}`,
       `SUMMARY:${escapeText(e.title)}`);
     if (e.description) lines.push(`DESCRIPTION:${escapeText(e.description)}`);
     if (e.location) lines.push(`LOCATION:${escapeText(e.location)}`);
     if (e.url) lines.push(`URL:${String(e.url).replace(/[\r\n]/g, '')}`);
-    if (remindMinutes > 0) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeText(e.title)}`, `TRIGGER:-PT${Math.round(remindMinutes)}M`, 'END:VALARM');
+    // The block starts before the deadline, so the reminder counts from its end: the moment the work is due.
+    if (remindMinutes > 0 && e.deadline) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${escapeText(e.title)}`, `TRIGGER;RELATED=END:-PT${Math.round(remindMinutes)}M`, 'END:VALARM');
     lines.push('END:VEVENT');
   }
   lines.push('END:VCALENDAR');
@@ -57,6 +62,7 @@ export function deadlineEvent({ id, type = 'item', title, course, due, url, poin
     title: `Due: ${title}${course ? ` (${course})` : ''}`,
     start: new Date(dueAt.getTime() - 30 * 60000),
     end: dueAt,
+    deadline: true,
     description: [course, points ? `${points} points` : null, url].filter(Boolean).join('\n'),
     url,
   };

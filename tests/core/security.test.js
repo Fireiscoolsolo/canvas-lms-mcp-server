@@ -282,7 +282,7 @@ test('every spelling of "no writes" turns writes off, and every spelling of "yes
   for (const v of [undefined, '', '   ', 'true', 'TRUE', '1', 'yes', 'on', '${user_config.allow_writes}']) {
     const r = await toolsWith(v === undefined ? {} : { CANVAS_ALLOW_WRITES: v });
     assert.equal(r.writes, 65, `${JSON.stringify(v)} must leave writes on`);
-    assert.equal(r.tools, 242);
+    assert.equal(r.tools, 244);
   }
 });
 
@@ -297,11 +297,11 @@ test('a value nobody can read fails closed and says why', async () => {
 });
 
 test('the profile setting is trimmed, and an unknown one means the smaller set', async () => {
-  for (const v of ['core', 'CORE', 'Core ', ' core']) assert.equal((await toolsWith({ CANVAS_PROFILE: v })).tools, 49, JSON.stringify(v));
-  for (const v of [undefined, 'full', ' FULL ', '${user_config.profile}']) assert.equal((await toolsWith(v === undefined ? {} : { CANVAS_PROFILE: v })).tools, 242, JSON.stringify(v));
+  for (const v of ['core', 'CORE', 'Core ', ' core']) assert.equal((await toolsWith({ CANVAS_PROFILE: v })).tools, 51, JSON.stringify(v));
+  for (const v of [undefined, 'full', ' FULL ', '${user_config.profile}']) assert.equal((await toolsWith(v === undefined ? {} : { CANVAS_PROFILE: v })).tools, 244, JSON.stringify(v));
   for (const v of ['cor', 'minimal']) {
     const r = await toolsWith({ CANVAS_PROFILE: v });
-    assert.equal(r.tools, 49, `${v} must not serve everything`);
+    assert.equal(r.tools, 51, `${v} must not serve everything`);
     assert.match(r.config.settings_problem, /CANVAS_PROFILE/);
   }
 });
@@ -368,7 +368,7 @@ test('a folder inside the download folder works, by name or by full path', async
 });
 
 test('a relative download folder is not nested inside itself', async () => {
-  const { client, dir, close } = await connect({ override: fileRecord, env: (d) => ({ CANVAS_DOWNLOAD_DIR: path.relative(process.cwd(), path.join(d, 'relative')) }) });
+  const { client, dir, close } = await connect({ override: fileRecord, env: { CANVAS_DOWNLOAD_DIR: 'relative' } });
   try {
     await client.callTool({ name: 'download_all_course_files', arguments: { course_id: '1' } });
     assert.ok(fs.existsSync(path.join(dir, 'relative', 'BIO-101')), 'saved under the folder itself');
@@ -406,7 +406,7 @@ test('private files are never uploaded, whichever tool asks', async () => {
   const calls = [];
   const { client, dir, close } = await connect({ calls, override: uploadHandshake });
   try {
-    const names = ['.env', '.env.local', '.env.backup-20260101-000000', 'oauth-store.json', 'oauth-store.json.tmp', 'login-history.json', 'id_rsa', 'id_ed25519', 'server.pem', 'cert.pfx', '.npmrc', '.git-credentials', 'claude_desktop_config.json', 'ngrok.yml'];
+    const names = ['.env', '.env.local', '.env.backup-20260101-000000', 'oauth-store.json', 'oauth-store.json.tmp', 'oauth-store.json.last-good', 'oauth-store.json.damaged-2026-12-26', 'login-history.json', 'id_rsa', 'id_ed25519', 'server.pem', 'cert.pfx', '.npmrc', '.git-credentials', 'claude_desktop_config.json', 'ngrok.yml'];
     const folders = [['.ssh', 'notes.txt'], ['.aws', 'config'], ['AppData', 'Roaming', 'Claude', 'notes.txt'], ['AppData', 'Local', 'Google', 'Chrome', 'User Data', 'notes.txt'], ['Library', 'Application Support', 'Google', 'Chrome', 'notes.txt'], ['state', 'notes.txt']];
     const files = [...names.map((n) => path.join(dir, n)), ...folders.map((f) => path.join(dir, ...f))];
     for (const f of files) {
@@ -707,4 +707,16 @@ test('the endpoints this server needs are not caught by the blocks', async () =>
   } finally {
     await close();
   }
+});
+
+// Only on GitHub's own computers: a person's real password store is never touched by a test.
+test('the token is saved, read back and removed in the real password store', { skip: !process.env.GITHUB_ACTIONS || process.platform === 'linux' }, async () => {
+  const { deleteStoredToken, readStoredToken, saveStoredToken } = await import('../../core/token-store.js');
+  const where = { service: `canvas-lms-mcp-test-${process.pid}` };
+  assert.equal(readStoredToken(where), '');
+  saveStoredToken('1234~first', where);
+  saveStoredToken('1234~second', where);
+  assert.equal(readStoredToken(where), '1234~second');
+  assert.equal(deleteStoredToken(where), true);
+  assert.equal(readStoredToken(where), '');
 });

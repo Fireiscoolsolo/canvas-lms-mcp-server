@@ -44,7 +44,8 @@
  *   CANVAS_MCP_NGROK_PATH        where ngrok is, if the server can't find it (winget on Windows, Homebrew or PATH elsewhere)
  *   CANVAS_MCP_CLOUDFLARED_TOKEN the tunnel token from the Cloudflare dashboard (CANVAS_MCP_TUNNEL=cloudflared)
  *   CANVAS_MCP_CLOUDFLARED_PATH  where cloudflared is, if not on PATH
- *   CANVAS_MCP_FAILOVER_SECONDS  how long the active computer can be silent before a standby takes over. Default 50
+ *   CANVAS_MCP_FAILOVER_SECONDS  how long the active computer can be silent before a standby takes over. Default 50, or 330 on ngrok,
+ *                                whose free plan has a monthly limit on requests
  * Flags: --log-file <file> writes the log there itself and rotates it at 5 MB (keeps 3 old files).
  */
 
@@ -58,7 +59,8 @@ import { createRotatingLog } from './log-file.js';
 import { redact } from './core/text.js';
 import { ipFamilyFrom } from './core/config.js';
 import { applyNetworkSettings } from './core/network.js';
-import { startupProblems, findTunnelProgram } from './startup-check.js';
+import { startupProblems, findTunnelProgram, failoverTiming, ngrokTrouble, publicAddress, tunnelKind } from './startup-check.js';
+import { callCluster } from './cluster-auth.js';
 import { saveStoreCopy } from './oauth-provider.js';
 
 dotenv.config({ quiet: true });
@@ -70,23 +72,24 @@ const NODE = process.execPath;
 const VERSION = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf8')).version;
 const argValue = (name) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : undefined; };
 const LOG_FILE = argValue('--log-file') || process.env.CANVAS_MCP_LOG_FILE || '';
-const TUNNEL = String(process.env.CANVAS_MCP_TUNNEL || 'ngrok').toLowerCase();
+const TUNNEL = tunnelKind(); // null for a name nobody knows, which startupProblems refuses
 // The tunnel program: the path in .env, the winget install on Windows, or PATH and the folders Homebrew and the usual
 // installers use on a Mac or Linux. If it isn't anywhere, the first place tried is logged when it fails to start.
 const NGROK = findTunnelProgram('ngrok').path;
 const CLOUDFLARED = findTunnelProgram('cloudflared').path;
 const CLOUDFLARED_TOKEN = process.env.CANVAS_MCP_CLOUDFLARED_TOKEN || '';
-const PUBLIC_URL = (process.env.CANVAS_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
+const PUBLIC_URL = publicAddress(process.env.CANVAS_MCP_PUBLIC_URL);
 const CLUSTER_SECRET = process.env.CANVAS_MCP_CLUSTER_SECRET || '';
 const PORT = Number(process.env.CANVAS_MCP_PORT || 3939);
 const METRICS_PORT = Number(process.env.CANVAS_MCP_CLOUDFLARED_METRICS_PORT || PORT + 2);
+const NGROK_API = `http://127.0.0.1:${process.env.CANVAS_MCP_NGROK_API_PORT || 4040}/api/tunnels`; // ngrok's own local page
 const OAUTH_STORE_PATH = process.env.CANVAS_MCP_OAUTH_STORE_PATH || path.join(DIR, 'oauth-store.json');
 
 const STEP_DOWN_EXIT_CODE = 42;
+const PORT_PROBLEM_EXIT_CODE = 43;
 const FAILURE_THRESHOLD = 2;
-const FAILOVER_MS = Math.max(10, Number(process.env.CANVAS_MCP_FAILOVER_SECONDS) || 50) * 1000;
-const POLL_INTERVAL_MS = Math.max(5000, Math.round(FAILOVER_MS / FAILURE_THRESHOLD));
-const SYNC_EVERY_MS = 100000; // re-pull oauth-store.json about every 100s while standby
+const { watchSelf: WATCH_SELF, pollMs: POLL_INTERVAL_MS, retryMs: RETRY_MS } = failoverTiming(process.env, TUNNEL);
+const SYNC_EVERY_MS = 100000; // for an active computer too old to say when its sign-ins changed
 const TUNNEL_BIND_TIMEOUT_MS = TUNNEL === 'cloudflared' ? 30000 : 12000;
 const FLAG_CHECK_MS = 3000;
 const FLAGS = { stop: path.join(DIR, 'stop.flag'), takeover: path.join(DIR, 'takeover.flag') };
@@ -151,17 +154,14 @@ async function callInternal(pathname, { method = 'GET', body, timeoutMs = 6000 }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${PUBLIC_URL}${pathname}`, {
-      method,
-      headers: { 'X-Cluster-Secret': CLUSTER_SECRET, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) return { ok: false, status: res.status };
+    const res = await callCluster(PUBLIC_URL, CLUSTER_SECRET, pathname, { method, body, signal: controller.signal });
     const text = await res.text();
+    clearTimeout(timer);
+    if (!res.ok) return { ok: false, status: res.status, says: ngrokTrouble(res.headers, text) || `HTTP ${res.status}` };
     let data = null;
-    try { data = JSON.parse(text); } catch { data = text; }
+    try { data = JSON.parse(text); } catch { /* a web page */ }
+    // A parked domain or a typo answers everything with 200. Waiting for that "server" to go quiet would take for ever.
+    if (!data || typeof data !== 'object' || (/whoami|heartbeat/.test(pathname) && !data.hostname)) return { ok: false, status: res.status, says: `something else answers at ${PUBLIC_URL}, not this server; check CANVAS_MCP_PUBLIC_URL` };
     return { ok: true, data };
   } catch (e) {
     clearTimeout(timer);
@@ -192,8 +192,9 @@ async function checkActive() {
 // failed spawn, or if a stale handler fires after a fresh restart.
 
 function startServer() {
-  const child = spawn(NODE, [path.join(PKG_DIR, 'index.js')], { cwd: DIR, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(NODE, [path.join(PKG_DIR, 'index.js')], { cwd: DIR, env: process.env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   serverChild = child;
+  tellServer();
   pipeLines(child.stdout);
   pipeLines(child.stderr);
   child.on('error', (err) => {
@@ -213,8 +214,9 @@ function startServer() {
       stopTunnel();
       enterStandby();
     } else if (state === 'active') {
-      log('unexpected exit while active — restarting in 3s');
-      setTimeout(() => { if (state === 'active') startServer(); }, 3000);
+      const wait = code === PORT_PROBLEM_EXIT_CODE ? 30000 : 3000;
+      log(`unexpected exit while active — restarting in ${wait / 1000}s`);
+      setTimeout(() => { if (state === 'active') startServer(); }, wait);
     }
   });
 }
@@ -225,13 +227,17 @@ function startServer() {
  */
 const tunnelEnv = (extra = {}) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CANVAS_/i.test(k))), ...extra });
 
+/** The server ends the tunnel when this program is killed and can't do it any more (see index.js). */
+const tellServer = () => { if (serverChild?.connected) serverChild.send({ tunnel: tunnelChild?.pid || null }, () => {}); };
+
 function startTunnel() {
   if (TUNNEL === 'none') return;
   const [cmd, args, env, label] = TUNNEL === 'cloudflared'
     ? [CLOUDFLARED, ['tunnel', '--no-autoupdate', '--metrics', `127.0.0.1:${METRICS_PORT}`, 'run'], tunnelEnv({ TUNNEL_TOKEN: CLOUDFLARED_TOKEN }), 'cloudflared']
-    : [NGROK, ['http', `--url=${PUBLIC_URL}`, String(PORT), '--log=stdout'], tunnelEnv(), 'ngrok'];
+    : [NGROK, ['http', `--url=${PUBLIC_URL}`, String(PORT), '--log=stdout', '--inspect=false'], tunnelEnv(), 'ngrok']; // or ngrok keeps every request, passwords too, readable on 127.0.0.1:4040
   const child = spawn(cmd, args, { cwd: DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
   tunnelChild = child;
+  tellServer();
   pipeLines(child.stdout);
   pipeLines(child.stderr);
   child.on('error', (err) => {
@@ -247,6 +253,7 @@ function startTunnel() {
     if (tunnelChild !== child) return;
     log(`${label} exited (code ${code})`);
     tunnelChild = null;
+    tellServer();
     if (state === 'active') {
       log(`${label} died unexpectedly while active — stepping back to standby rather than serve without a public tunnel`);
       stopServer();
@@ -255,8 +262,16 @@ function startTunnel() {
   });
 }
 
+/** Let the server finish what it is answering (a submission shouldn't be cut in half), then make sure it's gone. */
 function stopServer() {
-  if (serverChild) { serverChild.kill(); serverChild = null; }
+  const child = serverChild;
+  serverChild = null;
+  if (!child || child.exitCode !== null || child.signalCode) return Promise.resolve();
+  return new Promise((resolve) => {
+    const late = setTimeout(() => child.kill(), 12000);
+    child.once('exit', () => { clearTimeout(late); resolve(); });
+    if (child.connected) child.send('stop', () => {}); else child.kill();
+  });
 }
 function stopTunnel() {
   if (tunnelChild) { tunnelChild.kill(); tunnelChild = null; }
@@ -273,7 +288,7 @@ async function verifyTunnelBound(timeoutMs = TUNNEL_BIND_TIMEOUT_MS) {
         const res = await fetch(`http://127.0.0.1:${METRICS_PORT}/ready`);
         if (res.ok) return true;
       } else {
-        const res = await fetch('http://127.0.0.1:4040/api/tunnels');
+        const res = await fetch(NGROK_API);
         if (res.ok) {
           const data = await res.json();
           if ((data.tunnels || []).some((t) => { try { return new URL(t.public_url).hostname === targetHost; } catch { return false; } })) {
@@ -302,7 +317,7 @@ async function becomeActive() {
     return;
   }
   log(`active and serving at ${PUBLIC_URL}${TUNNEL === 'none' ? ' (no tunnel: the address is routed outside this program)' : ` through ${TUNNEL}`}`);
-  watchForAnotherActive(++activeRun);
+  if (WATCH_SELF) watchForAnotherActive(++activeRun);
 }
 
 /**
@@ -326,8 +341,8 @@ async function watchForAnotherActive(run) {
       await callInternal('/internal/step-down', { method: 'POST', body: { hostname: other.hostname, pid: other.pid } });
     } else {
       log(`${other.hostname || 'another computer'} is also serving the public address and has been serving longer; stepping back to standby`);
+      await stopServer();
       stopTunnel();
-      stopServer();
       enterStandby();
       return;
     }
@@ -337,11 +352,12 @@ async function watchForAnotherActive(run) {
 async function enterStandby() {
   if (state === 'standby') return;
   setState('standby');
-  log(`entering standby, watching for the active instance to go quiet (takes over after about ${Math.round(FAILOVER_MS / 1000)}s of silence)`);
+  log(`entering standby, watching for the active instance to go quiet (takes over after at most ${Math.round((POLL_INTERVAL_MS + RETRY_MS) / 1000)}s of silence)`);
   let failures = 0;
   let lastSync = Date.now();
+  let lastStore = null; // the active computer's mark for its sign-ins when they were last copied
   while (state === 'standby') {
-    await sleep(POLL_INTERVAL_MS);
+    await sleep(failures ? RETRY_MS : POLL_INTERVAL_MS);
     if (state !== 'standby') return;
     const who = await checkActive();
     if (state !== 'standby') return;
@@ -351,13 +367,14 @@ async function enterStandby() {
       // and access tokens expire hourly, so the boot-time-only copy goes
       // stale within about an hour — and taking over with a stale copy
       // would log out every connected device.
-      if (Date.now() - lastSync > SYNC_EVERY_MS) {
+      const mark = who.data?.store;
+      if (mark === undefined ? Date.now() - lastSync > SYNC_EVERY_MS : mark && mark !== lastStore) {
         lastSync = Date.now();
-        await syncHandoffData({ quiet: true });
+        if (await syncHandoffData({ quiet: true })) lastStore = mark;
       }
     } else {
       failures++;
-      log(`heartbeat failed (${failures}/${FAILURE_THRESHOLD}): ${who.error || who.status}`);
+      log(`heartbeat failed (${failures}/${FAILURE_THRESHOLD}): ${who.error || who.says}`);
       if (failures >= FAILURE_THRESHOLD) {
         log('active instance appears to be gone — taking over');
         await sleep(Math.random() * 4000); // jitter, in case both standbys notice at once
@@ -372,9 +389,10 @@ async function syncHandoffData({ quiet = false } = {}) {
   const handoff = await callInternal('/internal/handoff');
   if (handoff.ok && saveStoreCopy(OAUTH_STORE_PATH, handoff.data)) {
     if (!quiet) log('synced session data from the active instance');
-  } else {
-    log(`could not sync session data (${handoff.error || handoff.status || 'it was not a complete sign-in store, or could not be saved'}) — using local data as-is`);
+    return true;
   }
+  log(`could not sync session data (${handoff.error || handoff.says || 'it was not a complete sign-in store, had nobody signed in, or could not be saved'}) — using local data as-is`);
+  return false;
 }
 
 /** "Make this computer the active one": ask the active one to step down, wait for it to go quiet, then take over. */
@@ -384,7 +402,7 @@ async function takeOver() {
   log('taking over at the request of this computer');
   await syncHandoffData({ quiet: true });
   const asked = await callInternal('/internal/step-down', { method: 'POST' });
-  if (!asked.ok) log(`the active computer didn't answer the step-down request (${asked.error || asked.status}); taking over anyway`);
+  if (!asked.ok) log(`the active computer didn't answer the step-down request (${asked.error || asked.says}); taking over anyway`);
   for (let i = 0; i < 15; i++) {
     await sleep(2000);
     if (!(await callInternal('/internal/whoami', { timeoutMs: 3000 })).ok) break;
@@ -421,13 +439,17 @@ async function main() {
     await syncHandoffData();
     await enterStandby();
   } else {
+    if (/something else/.test(who.says)) log(`WARNING: ${who.says}`);
     await becomeActive();
   }
 }
 
-function shutdown(code = 0) {
+let ending = false;
+async function shutdown(code = 0) {
+  if (ending) return;
+  ending = true;
   log('shutting down');
-  stopServer();
+  await stopServer();
   stopTunnel();
   setState('stopped');
   process.exit(code);

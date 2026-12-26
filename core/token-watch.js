@@ -24,11 +24,14 @@ export function daysLeft(expiresAt, now = Date.now()) {
 export function createTokenWatch({ canvas, token, base, log = () => {}, now = () => Date.now() }) {
   let info = null;
   let timer = null;
+  let told = -Infinity;
 
-  async function check() {
+  /** `first` also logs whether Canvas answered. No name or ID: people paste this log into public questions. */
+  async function check({ first = false } = {}) {
     if (!token) return null;
     try {
-      const me = await canvas.get('/users/self', null, { ttl: 0 });
+      const me = await canvas.get('/users/self', null, { ttl: 0 }).catch((e) => { if (first) log(`startup check failed: ${e.message}`); throw e; });
+      if (first) log(`signed in to Canvas at ${base}`);
       const tokens = await canvas.paginate(`/users/${me.id}/user_generated_tokens`, {}, { max: 100, ttl: 0 });
       info = matchToken(tokens, token);
       const d = daysLeft(info?.expires_at, now());
@@ -37,10 +40,11 @@ export function createTokenWatch({ canvas, token, base, log = () => {}, now = ()
     return info;
   }
 
-  /** The heads-up line for tool answers, or null when the token isn't expiring within a week. */
+  /** The heads-up line for tool answers, once a day, or null when the token isn't expiring within a week. */
   function notice() {
     const d = daysLeft(info?.expires_at, now());
-    if (d === null || d < 0 || d > WARN_DAYS) return null;
+    if (d === null || d < 0 || d > WARN_DAYS || now() - told < DAY) return null;
+    told = now();
     const n = Math.ceil(d);
     const when = n <= 0 ? 'today' : `in ${n} day${n === 1 ? '' : 's'}`;
     const on = new Date(info.expires_at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -52,8 +56,8 @@ export function createTokenWatch({ canvas, token, base, log = () => {}, now = ()
     notice,
     info: () => info,
     start() {
-      check();
-      timer = setInterval(check, 6 * 3600000);
+      check({ first: true });
+      timer = setInterval(() => check(), 6 * 3600000);
       timer.unref?.();
     },
     stop() { if (timer) clearInterval(timer); },

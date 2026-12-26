@@ -216,7 +216,7 @@ test('the activity stream keeps what matters and leaves out the whole assignment
     assert.ok(text.length < 60000, `${text.length} characters`);
     assert.doesNotMatch(text, /"assignment"|"course"|"user"/);
     assert.match(text, /Grade for HW 49/);
-    assert.match(text, /"score": 9/);
+    assert.match(text, /"score":\s*9/);
     assert.match(text, /Graded/);
   } finally { await s.close(); }
 });

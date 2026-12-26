@@ -1,7 +1,7 @@
 {
   "name": "canvas-lms-mcp-remote",
   "version": "1.5.0",
-  "description": "Self-hosted Canvas LMS MCP server for every device: 242 student tools over Streamable HTTP with an OAuth login, a status page, phone alerts, an ngrok or Cloudflare tunnel and multi-computer failover.",
+  "description": "Self-hosted Canvas LMS MCP server for every device: 244 student tools over Streamable HTTP with an OAuth login, a status page, phone alerts, an ngrok or Cloudflare tunnel and multi-computer failover.",
   "mcpName": "io.github.Fireiscoolsolo/canvas-lms-mcp-server",
   "type": "module",
   "main": "index.js",
@@ -21,6 +21,7 @@
     "service.js",
     "doctor.js",
     "startup-check.js",
+    "cluster-auth.js",
     "env-file.js",
     "core/",
     "Dockerfile",
@@ -32,6 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "mutate": "node scripts/mutate.mjs",
     "start": "node supervisor.js",
     "serve": "node index.js",
     "test": "node --test"
@@ -66,7 +68,7 @@
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "dotenv": "^16.4.5",
+    "dotenv": "^18.0.10",
     "express": "^5.2.1",
     "express-rate-limit": "^8.2.1",
     "jszip": "^3.10.2",

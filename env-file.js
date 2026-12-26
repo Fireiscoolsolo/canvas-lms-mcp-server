@@ -1,5 +1,6 @@
 // Read and change values in the settings folder's .env without disturbing the other lines or comments.
-// Every change backs the file up first (.env.backup-<time>). Used by rotate-password and totp-setup.
+// Every change backs the file up first (.env.backup-<time>). The newest three copies stay.
+// Used by rotate-password, totp-setup and profile.
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -19,31 +20,43 @@ export function writePrivate(file, text) {
 }
 
 const stamp = (d = new Date()) => d.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-const quote = (v) => (/[\s#"'=]/.test(v) ? `"${String(v).replace(/"/g, '\\"')}"` : String(v));
+const KEEP_COPIES = 3;
+
+/** Write KEY=value in the first way that reads back as the same value: dotenv changes some characters inside quotes. */
+function lineFor(key, value) {
+  const v = String(value);
+  const ways = [...(/[\s#"'`=]/.test(v) ? [] : [v]), `"${v}"`, `'${v}'`, `\`${v}\``];
+  const way = ways.find((w) => { const read = dotenv.parse(`${key}=${w}\nEND=1`); return read[key] === v && read.END === '1'; });
+  if (way === undefined) throw new Error(`This value for ${key} can't be saved in .env. Leave out one of its quote characters. Nothing was changed.`);
+  return `${key}=${way}`;
+}
 
 /**
  * Set (or with value null, remove) keys in a .env file. Returns the backup's path.
  * values: { KEY: 'new value' | null }
  */
 export function setEnvValues(file, values, now = new Date()) {
+  const lineOf = new Map(Object.entries(values).map(([k, v]) => [k, v === null || v === undefined ? null : lineFor(k, v)]));
   const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const backup = before ? path.join(path.dirname(file), `.env.backup-${stamp(now)}`) : null;
   if (backup) writePrivate(backup, before);
   const lines = before.split(/\r?\n/);
-  const left = new Map(Object.entries(values));
+  const left = new Map(lineOf);
   const out = [];
   for (const line of lines) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
     if (m && left.has(m[1])) {
-      const v = left.get(m[1]);
+      if (left.get(m[1])) out.push(left.get(m[1]));
       left.delete(m[1]);
-      if (v !== null && v !== undefined) out.push(`${m[1]}=${quote(v)}`);
       continue;
     }
     out.push(line);
   }
   while (out.length && !out[out.length - 1].trim()) out.pop();
-  for (const [k, v] of left) if (v !== null && v !== undefined) out.push(`${k}=${quote(v)}`);
+  for (const line of left.values()) if (line) out.push(line);
   writePrivate(file, `${out.join('\n')}\n`);
+  // Each copy holds a token and a password, so old ones don't pile up for years.
+  const copies = fs.readdirSync(path.dirname(file)).filter((f) => /^\.env\.backup-\d{8}-\d{6}$/.test(f)).sort();
+  for (const old of copies.slice(0, -KEEP_COPIES)) fs.rmSync(path.join(path.dirname(file), old), { force: true });
   return backup;
 }

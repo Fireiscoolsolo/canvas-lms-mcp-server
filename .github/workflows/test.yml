@@ -4,57 +4,102 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '47 6 * * 1' # every Monday, so a changed runner or a dead link shows without a push
+
+# A newer push to the same pull request stops the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   test:
+    timeout-minutes: 15
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        node: [18, 20, 22, 24]
+        node: [18, 20, 22, 24, 26]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm test
 
-  core:
-    # core/ and tests/core/ are written once in the Local Edition and copied to the Remote Edition. They must match.
+  names:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      # Reads the code without running it: a name that was never imported only fails when someone gets there.
+      - name: Every name is defined
+        shell: bash
+        run: |
+          npx --yes --package typescript@7.1.2 tsc --allowJs --checkJs --noEmit --skipLibCheck --strict false --target es2023 --module nodenext --moduleResolution nodenext *.js core/*.js core/tools/*.js scripts/*.mjs > names.txt || true
+          grep -q "error TS" names.txt || { echo "The check didn't run:"; cat names.txt; exit 1; }
+          ! grep -E "error TS(2304|2552|2305|2724)" names.txt | grep -vE "'(process|Buffer|setImmediate|clearImmediate|global|__dirname|NodeJS)'"
+
+  core:
+    # core/ and tests/core/ are written once in the Local Edition and copied to the Remote Edition. They must match.
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: core/ matches the Local Edition, where it is written, on the same branch name, or main
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           if git ls-remote --exit-code --heads https://github.com/Fireiscoolsolo/canvas-lms-mcp-local.git "$BRANCH" > /dev/null; then REF="$BRANCH"; else REF=main; fi
           echo "Comparing with canvas-lms-mcp-local $REF"
-          git clone --quiet --depth 1 --branch "$REF" https://github.com/Fireiscoolsolo/canvas-lms-mcp-local.git ../other
-          node ../other/scripts/sync-core.mjs --check .
-          cmp scripts/release-check.mjs ../other/scripts/release-check.mjs
-          cmp scripts/profile-table.mjs ../other/scripts/profile-table.mjs
+          # After a merge the other half may land a few minutes later, so main gets ten minutes to agree.
+          for i in $(seq 1 10); do
+            rm -rf ../other
+            git clone --quiet --depth 1 --branch "$REF" https://github.com/Fireiscoolsolo/canvas-lms-mcp-local.git ../other
+            node ../other/scripts/sync-core.mjs --check . && exit 0
+            [ "$GITHUB_EVENT_NAME" = push ] || exit 1
+            sleep 60
+          done
+          exit 1
 
   audit:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: No known high-severity problems in what users install
-        run: npm audit --omit=dev --audit-level=high
       - name: The Docker image builds and answers its health check
         run: |
           docker build -t canvas-remote-test .
           docker run -d --name canvas-test -e CANVAS_API_TOKEN=x -e CANVAS_BASE_URL=https://canvas.example.edu -e CANVAS_MCP_PUBLIC_URL=https://canvas-test.example.dev -e CANVAS_MCP_PASSWORD=a-password-for-the-health-check -p 3939:3939 canvas-remote-test
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:3939/healthz && exit 0; sleep 2; done
           docker logs canvas-test; exit 1
+
+  coverage:
+    # Which lines no test runs, in the run's summary. There's no limit it has to reach.
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: |
+          node --test --experimental-test-coverage --test-coverage-exclude='tests/**' --test-reporter=tap > coverage.txt || true
+          { echo '```'; sed -n '/start of coverage report/,/end of coverage report/p' coverage.txt | sed 's/^# //'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

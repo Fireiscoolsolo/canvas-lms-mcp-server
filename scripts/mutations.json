@@ -1,0 +1,10 @@
+[
+  ["any password signs in","oauth-provider.js","return Boolean(password) && crypto.timingSafeEqual(a, b);","return true;","tests/oauth.test.js"],
+  ["a sign-in code works twice","oauth-provider.js","entry.usedBy = crypto.randomUUID();","const usedBy = crypto.randomUUID();","tests/oauth.test.js"],
+  ["a code works for another app","oauth-provider.js","if (!entry || entry.clientId !== client.client_id) throw new InvalidGrantError('Invalid authorization code');\n      if (entry.usedBy) {","if (!entry) throw new InvalidGrantError('Invalid authorization code');\n      if (entry.usedBy) {","tests/oauth.test.js"],
+  ["a return address the app never registered","oauth-provider.js","!client.redirect_uris.some((r) => sameRedirect(redirect_uri, r))","false","tests/oauth.test.js"],
+  ["an expired access token still works","oauth-provider.js","if (entry.expiresAt < Math.floor(now() / 1000)) {","if (false) {","tests/oauth.test.js"],
+  ["a token for another server is accepted","oauth-provider.js","if (!forThisServer(entry.resource, resourceUrl)) throw","if (false) throw","tests/oauth.test.js"],
+  ["a call between computers never gets old","cluster-auth.js","Math.abs(now - Number(time)) <= MAX_AGE_MS && ","","tests/commands.test.js"],
+  ["a call between computers needs no secret","cluster-auth.js","x.length === y.length && crypto.timingSafeEqual(x, y)","x.length === y.length","tests/commands.test.js"]
+]

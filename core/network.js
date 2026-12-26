@@ -51,7 +51,16 @@ export function patientLookup({ system = nativeLookup, direct = askDnsServers, w
  * Applies the connection settings to this process. Setting `ipFamily` to 4 or 6 asks DNS for that family only, which
  * also skips the other family's query.
  */
+/**
+ * Schools that inspect traffic sign it with their own certificate. Windows and the browser trust it because the school
+ * installed it, but Node only knows its own list. This adds what the computer trusts; an older Node keeps its list.
+ */
+export function trustSystemCertificates(from = tls) {
+  try { from.setDefaultCACertificates?.([...new Set([...from.getCACertificates('default'), ...from.getCACertificates('system')])]); } catch { /* no readable store */ }
+}
+
 export function applyNetworkSettings({ ipFamily = null } = {}) {
+  trustSystemCertificates();
   net.setDefaultAutoSelectFamilyAttemptTimeout?.(ATTEMPT_MS);
   dns.lookup = patientLookup({ ipFamily });
 }

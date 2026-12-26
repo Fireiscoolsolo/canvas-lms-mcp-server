@@ -34,7 +34,7 @@ Add an **HTTP** (Streamable HTTP) MCP server named `canvas` with the URL `https:
 
 ### What you get
 - **Turn on any computer, or all of them, and it just works.** Exactly one is **active**: it runs the server and holds the ngrok tunnel. The others wait in **standby**.
-- **If the active computer sleeps, shuts down or goes offline,** a standby computer notices within about a minute and takes over the tunnel automatically.
+- **If the active computer sleeps, shuts down or goes offline,** a standby computer notices (within about a minute on Cloudflare, about 5 minutes on ngrok's free plan) and takes over the tunnel automatically.
 - **Nobody gets logged out.** Standby computers keep a fresh copy of the login tokens (`oauth-store.json`), so devices stay connected after a takeover.
 - **No cloud sync needed.** The computers coordinate entirely through your public ngrok address, using a shared secret.
 
@@ -65,26 +65,27 @@ Add an **HTTP** (Streamable HTTP) MCP server named `canvas` with the URL `https:
 
 ### Step 1: Install on the new computer
 
-Install [Node.js 18+](https://nodejs.org), then run:
+Install [Node.js](https://nodejs.org) (18 or newer), then run these one at a time:
 
 ```bash
-git clone https://github.com/Fireiscoolsolo/canvas-lms-mcp-server.git
-cd canvas-lms-mcp-server
-npm install
+npm install -g canvas-lms-mcp-remote
+mkdir canvas-mcp
+cd canvas-mcp
+canvas-lms-mcp-remote init
 ```
 
-Or install with npm: `npm install -g canvas-lms-mcp-remote`, then create an empty settings folder, `cd` into it and run `canvas-lms-mcp-remote init`. Run every later step from that folder instead of the repo folder.
+That folder is this computer's **settings folder**. Run every later command from it.
 
 ### Step 2: Bring over your settings safely
 
-Create `.env` in the repo folder with the **same** values as your first computer for the four shared settings:
+Fill in the `.env` that `init` made with the **same** values as your first computer for the four shared settings:
 
 ```ini
 CANVAS_API_TOKEN=token_for_this_computer
 CANVAS_BASE_URL=https://yourschool.instructure.com
 CANVAS_MCP_PUBLIC_URL=https://your-domain.ngrok-free.dev
-CANVAS_MCP_PASSWORD=same_password_as_computer_A
-CANVAS_MCP_CLUSTER_SECRET=same_secret_as_computer_A
+CANVAS_MCP_PASSWORD=paste_your_password_from_the_first_computer
+CANVAS_MCP_CLUSTER_SECRET=paste_your_secret_from_the_first_computer
 ```
 
 > [!IMPORTANT]
@@ -94,160 +95,79 @@ Don't copy `oauth-store.json`. The new computer downloads a fresh copy from the 
 
 ### Step 3: Install ngrok with the same account
 
+On Windows, in PowerShell:
+
 ```powershell
 winget install --id Ngrok.Ngrok -e
 ngrok update
-ngrok version
-ngrok config add-authtoken <the SAME ngrok authtoken as computer A>
 ```
-
-> [!WARNING]
-> **Run `ngrok update`.** The winget package is often too old for ngrok's free plan and fails with `ERR_NGROK_121` (agent version too old). `ngrok version` should report **3.20 or newer**.
->
-> If `ngrok.exe` isn't at `%LOCALAPPDATA%\Microsoft\WinGet\Links\ngrok.exe`, add `CANVAS_MCP_NGROK_PATH=C:\full\path\to\ngrok.exe` to `.env`.
 
 On a Mac, with [Homebrew](https://brew.sh):
 
 ```bash
 brew install ngrok
-ngrok config add-authtoken <the SAME ngrok authtoken as computer A>
 ```
 
-The server finds ngrok by itself in Homebrew's folders and on your `PATH`.
+Then sign ngrok in with the **same** authtoken as your first computer. It's on your [ngrok dashboard](https://dashboard.ngrok.com/get-started/your-authtoken); put it in place of `YOUR_AUTHTOKEN`:
 
-### Step 4: Start it automatically at logon
+```bash
+ngrok config add-authtoken YOUR_AUTHTOKEN
+```
 
-**Easiest, on Windows, Linux or macOS:** from your settings folder, run
+> [!WARNING]
+> **Run `ngrok update` on Windows.** The winget package is often too old for ngrok's free plan and fails with `ERR_NGROK_121` (agent version too old). `ngrok version` should report **3.20 or newer**.
+
+The server finds ngrok by itself on your `PATH` and in the usual install folders. If yours is somewhere else, add `CANVAS_MCP_NGROK_PATH=` and its full path to `.env`.
+
+### Step 4: Start it automatically
+
+From your settings folder:
 
 ```bash
 canvas-lms-mcp-remote install-service
 ```
 
-It creates the startup task (Windows), systemd user service (Linux) or launch agent (macOS), starts it, and writes a `supervisor.log` that rotates at 5 MB. From source, run `node cli.js install-service`. The manual steps below do the same thing by hand.
+It starts the server now and every time you log in, and restarts it if it crashes. That's a scheduled task on Windows, a launch agent on a Mac and a systemd user service on Linux. No administrator rights are needed. The log goes to `supervisor.log` in the settings folder.
 
-To set it up by hand on Windows, run this in PowerShell **from the repo folder**:
-
-```powershell
-$dir      = (Get-Location).Path
-$action   = New-ScheduledTaskAction -Execute "$dir\run-supervisor.cmd" -WorkingDirectory $dir
-$trigger  = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-$settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName CanvasSupervisor -Action $action -Trigger $trigger -Settings $settings -Description "Canvas MCP supervisor (server + ngrok tunnel)" -Force
-Start-ScheduledTask -TaskName CanvasSupervisor
-```
-
-No administrator rights are needed. The task runs as you.
-
-Installed from npm? Replace the `$action` line with:
-```powershell
-$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c call "%APPDATA%\npm\canvas-lms-mcp-remote.cmd" start --log-file supervisor.log' -WorkingDirectory $dir
-```
-
-> `run-supervisor.cmd` assumes Node is at `C:\Program Files\nodejs\node.exe`. If yours is somewhere else, edit that file. On Linux, see [the systemd user service below](#linux-run-it-as-a-systemd-user-service). On macOS, `install-service` sets up a launch agent for you; there's nothing to do by hand. A Mac that sleeps stops serving, and another computer in your group takes over. To keep it awake while it's plugged in, turn on **Prevent automatic sleeping on power adapter when the display is off** (System Settings → Battery → Options; on a desktop Mac, System Settings → Energy).
-
-### Linux: run it as a systemd user service
-
-On Linux, use a systemd **user** service instead of the scheduled task. No root needed here either.
-
-The supervisor finds ngrok on your `PATH` and in the usual install folders by itself. If yours is somewhere else, point it at ngrok in `.env`:
-
-```bash
-echo "CANVAS_MCP_NGROK_PATH=$(command -v ngrok)" >> .env
-```
-
-Create `~/.config/systemd/user/canvas-mcp.service`. Use your real repo path, and the output of `command -v node` for the node path (user services don't get your shell's `PATH`, so nvm installs won't be found otherwise):
-
-```ini
-[Unit]
-Description=Canvas MCP supervisor (server + ngrok tunnel)
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-WorkingDirectory=/home/you/canvas-lms-mcp-server
-ExecStart=/usr/bin/node supervisor.js
-Restart=always
-RestartSec=60
-
-[Install]
-WantedBy=default.target
-```
-
-Then enable and start it, and let it keep running after you log out (or before you log in after a reboot):
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now canvas-mcp
-loginctl enable-linger "$USER"
-```
-
-The supervisor writes its log to stdout, so on Linux it goes to the journal instead of `supervisor.log`. Follow it with:
-
-```bash
-journalctl --user -u canvas-mcp -f
-```
-
-Use that wherever this guide says to read `supervisor.log`. For a clean restart, `systemctl --user restart canvas-mcp` is enough, since systemd stops the child processes too. After a `git pull`, run `npm install` and then that restart.
+- **Mac:** a Mac that sleeps stops serving, and another computer takes over. To keep it awake while it's plugged in, turn on **Prevent automatic sleeping on power adapter when the display is off** (System Settings → Battery → Options; on a desktop Mac, System Settings → Energy).
+- **Linux:** to keep it running while you're logged out, also run `loginctl enable-linger "$USER"`.
 
 ### Step 5: Check that it worked
 
-Wait about 15 seconds, then read the log:
-
-```powershell
-Get-Content .\supervisor.log -Tail 20
-```
-
-On a Mac, in Terminal:
+Wait about 15 seconds, then run:
 
 ```bash
-tail -n 20 supervisor.log
+canvas-lms-mcp-remote doctor
 ```
 
-You should see **one** of these, and both are correct:
+It checks your settings, token, tunnel and startup, and says how to fix what's wrong. Then see all your computers and which one is serving:
+
+```bash
+canvas-lms-mcp-remote cluster
+```
+
+The status page at `https://<your-domain>/status` shows the same list. `canvas-lms-mcp-remote logs` shows the end of the log, where you should find **one** of these. Both are correct:
 
 | Log says | Meaning |
 |---|---|
-| `becoming active` → `active and serving at https://…` | No other computer was serving, so this one took over |
+| `becoming active`, then `active and serving at https://…` | No other computer was serving, so this one took over |
 | `… is already active and healthy — syncing data and starting in standby` | Another computer is active. This one copied the login tokens and is standing by |
 
-Then confirm the public address answers:
-
-```powershell
-Invoke-RestMethod https://<your-domain>/healthz -Headers @{ 'ngrok-skip-browser-warning' = '1' }
-```
-
-On a Mac:
-
-```bash
-curl -s -H 'ngrok-skip-browser-warning: 1' https://<your-domain>/healthz
-```
-
-Expected: `ok: True`, `tools: 242`, `auth_enabled: True`.
-
-`canvas-lms-mcp-remote cluster` (from any computer's settings folder) lists every computer and which one is serving, and the status page at `https://<your-domain>/status` shows the same. To move serving to the computer you're on, run `canvas-lms-mcp-remote takeover`. To make failover faster or slower, set `CANVAS_MCP_FAILOVER_SECONDS` (default 50) in every computer's `.env`.
+To move serving to the computer you're on, run `canvas-lms-mcp-remote takeover`. To make failover faster or slower, set `CANVAS_MCP_FAILOVER_SECONDS` in every computer's `.env` (the default is 50, or 330 on ngrok).
 
 ### Step 6: Test failover in both directions
 
-**Stop the active computer completely** (run on the computer that's currently active):
-
-```powershell
-Stop-ScheduledTask -TaskName CanvasSupervisor -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'supervisor\.js|index\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force
-```
-
-On a Mac, in Terminal:
+On the computer that's serving now:
 
 ```bash
-launchctl unload ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
-pkill -f 'supervisor\.js|index\.js|canvas-lms-mcp-remote'; pkill ngrok
+canvas-lms-mcp-remote stop
 ```
 
-Within about 1 to 1.5 minutes, the other computer's `supervisor.log` should show:
+Within about 1.5 minutes on Cloudflare, or 6 on ngrok, the other computer's log should show:
 
 ```
-whoami check failed (1/2) …
-whoami check failed (2/2) …
+heartbeat failed (1/2) …
+heartbeat failed (2/2) …
 active instance appears to be gone — taking over
 becoming active
 active and serving at https://…
@@ -255,16 +175,10 @@ active and serving at https://…
 
 Ask your assistant something about Canvas. It should still work, without logging in again.
 
-**Bring the first computer back:**
-
-```powershell
-Start-ScheduledTask -TaskName CanvasSupervisor
-```
-
-On a Mac:
+Bring the first computer back:
 
 ```bash
-launchctl load -w ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
+canvas-lms-mcp-remote restart
 ```
 
 It should report that the other computer is already active and settle into **standby** without interrupting anything. Then repeat the test the other way round.
@@ -279,60 +193,53 @@ Repeat Steps 1–6 on that computer. There's no limit: one computer is active an
 | Situation | What happens |
 |---|---|
 | A computer boots while another is healthy | It copies the login tokens and goes to **standby**. It never takes over from a healthy computer |
-| The active computer sleeps, shuts down or loses internet | Standby computers check every **25 s**. After **2** failed checks, plus a random 0–4 s delay so two standby computers don't both take over, one takes over |
+| The active computer sleeps, shuts down or loses internet | Standby computers check every **25 s** on Cloudflare and every **5 minutes** on ngrok, whose free plan allows 20,000 requests a month (`CANVAS_MCP_FAILOVER_SECONDS` changes this). After a failed check they ask again 25 s later. After **2** failed checks, plus a random 0–4 s delay so two standby computers don't both take over, one takes over |
 | The sleeping computer wakes up | Its ngrok can't reconnect because the domain is taken (`ERR_NGROK_334`), so it **steps back to standby on its own** |
 | Two computers try to become active at once | ngrok lets only one hold the domain. The other detects this and returns to standby |
 | Two computers both serve on Cloudflare Tunnel | Cloudflare runs both connectors, so this can happen after a standby loses internet for a minute. Each serving computer asks the public address who answers it every **25 s**. When another computer answers, the one that took over more recently returns to standby. If each computer's checks only ever reach itself, which can happen when the computers are far apart, neither can tell: `canvas-lms-mcp-remote status` on each computer shows it, and `canvas-lms-mcp-remote restart` on the one that shouldn't serve brings it back in standby |
 | The server crashes on the active computer | The supervisor restarts it after 3 s |
-| The supervisor itself crashes | The scheduled task restarts it within a minute (up to 999 times) |
+| The supervisor itself crashes | The startup service starts it again within about a minute |
 
 > [!TIP]
 > Someone has to be awake to serve requests. If all your computers are laptops that sleep, the connector is offline until one wakes up. Setting one plugged-in computer to never sleep gives you an always-on primary.
 
 ---
 
-## Restarting cleanly
+## Restarting
 
-`Stop-ScheduledTask` doesn't always stop the child processes, and a leftover `node.exe` or `ngrok.exe` can keep holding the port or the tunnel. Use this instead:
-
-```powershell
-Stop-ScheduledTask -TaskName CanvasSupervisor -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'supervisor\.js|index\.js' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Seconds 1
-Start-ScheduledTask -TaskName CanvasSupervisor
-```
-
-On a Mac, in Terminal:
+After you change `.env`, or when something seems stuck, run this from the settings folder. It stops the server and its tunnel, and starts them again:
 
 ```bash
-launchctl unload ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
-pkill -f 'supervisor\.js|index\.js|canvas-lms-mcp-remote'; pkill ngrok
-sleep 1
-launchctl load -w ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remote.plist
+canvas-lms-mcp-remote restart
 ```
 
-With version 1.3.0 or newer installed from npm, `canvas-lms-mcp-remote restart` from your settings folder does the same on both systems.
+## Updating every computer
 
-## Updating the code on every computer
+On each computer, from its settings folder:
 
-```powershell
-git pull
-npm install
+```bash
+npm install -g canvas-lms-mcp-remote@latest
+canvas-lms-mcp-remote restart
 ```
-Then do a clean restart (above). You can update one computer at a time, because the others cover for it.
+
+Do all of them on the same day. You can go one at a time, because the others cover for it, but computers on different versions may not be able to read each other's sign-ins.
+
+**Running from a git copy instead?** The repo folder is your settings folder, and `node cli.js` takes the place of `canvas-lms-mcp-remote` in every command here. To update, run `git pull`, `npm install` and `node cli.js restart`.
 
 ## Changing secrets
 
 | Change | What to do |
 |---|---|
-| **Password** | Update `CANVAS_MCP_PASSWORD` in `.env` on **every** computer, then restart each one. Devices that are already connected stay logged in |
-| **Cluster secret** | Update it on **every** computer at the same time, then restart each one |
-| **Canvas token** | Update `CANVAS_API_TOKEN` on that computer only, then restart it |
-| **ngrok authtoken** | Run `ngrok config add-authtoken <new>` on **every** computer |
-| **Log everyone out** | Stop all computers, delete `oauth-store.json` on each, then start them again |
+| **Password** | On one computer, run `canvas-lms-mcp-remote rotate-password`. It makes a new password, restarts the server and signs every app out. Then put the same `CANVAS_MCP_PASSWORD` in the `.env` of **every other** computer and restart each one, or the old password works again when one of them takes over |
+| **Sign one app out** | `canvas-lms-mcp-remote sessions` lists them, and `canvas-lms-mcp-remote sessions sign-out <id>` signs one out |
+| **Log everyone out** | `canvas-lms-mcp-remote sessions sign-out-all`, on any computer |
+| **Two-factor codes** | `canvas-lms-mcp-remote totp-setup` on one computer, then the same `CANVAS_MCP_TOTP_SECRET` in the others' `.env`, and restart each one |
+| **Cluster secret** | Change `CANVAS_MCP_CLUSTER_SECRET` on **every** computer at the same time, then restart each one |
+| **Canvas token** | Change `CANVAS_API_TOKEN` on that computer only, then restart it |
+| **ngrok authtoken** | Run `ngrok config add-authtoken` with the new one on **every** computer |
 
-Generate strong random values with:
+To make a strong random value:
+
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ```
@@ -343,12 +250,12 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 | Symptom | Cause and fix |
 |---|---|
-| `ERR_NGROK_334 … already online` in the log | Another computer holds the tunnel. **This is normal** for a standby computer. If no computer should be active, a leftover `ngrok.exe` is holding the domain, so do a [clean restart](#restarting-cleanly) |
+| `ERR_NGROK_334 … already online` in the log | Another computer holds the tunnel. **This is normal** for a standby computer. If no computer should be active, a leftover `ngrok.exe` is holding the domain, so [restart](#restarting) |
 | `ERR_NGROK_121` (agent version too old) | Run `ngrok update` |
-| `ERR_NGROK_3200` (endpoint offline) | No computer holds the tunnel right now. Wait about 90 s for a standby computer to take over, then check each computer's `supervisor.log` |
-| `whoami check failed … 403` | `CANVAS_MCP_CLUSTER_SECRET` doesn't match. It must be identical on every computer |
+| `ERR_NGROK_3200` (endpoint offline) | No computer holds the tunnel right now. Wait about 6 minutes for a standby computer to take over, then run `canvas-lms-mcp-remote status` on each computer |
+| `heartbeat failed … HTTP 403`, or "The server refused the cluster secret" | `CANVAS_MCP_CLUSTER_SECRET` doesn't match. It must be identical on every computer |
 | Devices asked to log in again after a takeover | The token copy failed. Look for `could not sync session data` in the log of the computer that took over. Check its internet connection and the cluster secret |
 | `ngrok failed to start … (checked path: …)` | ngrok isn't installed at that path. Set `CANVAS_MCP_NGROK_PATH` in `.env` |
 | Every computer stays in standby and nobody serves | Check that each computer's ngrok uses the **same account**, and that nothing else is using port 3939 |
-| Port 3939 already in use | A leftover `index.js` is running. Do a [clean restart](#restarting-cleanly), or set `CANVAS_MCP_PORT` to another port on that computer |
+| Port 3939 already in use | An older copy is still running. [Restart](#restarting), or set `CANVAS_MCP_PORT` to another port on that computer |
 | New devices can't log in, but only sometimes | The computers have different passwords. Make `CANVAS_MCP_PASSWORD` identical everywhere |
