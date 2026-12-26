@@ -73,6 +73,13 @@ export function canvasMessage(body) {
 
 const shortPath = (url) => { try { return new URL(url).pathname.replace(/^\/api\/v1/, ''); } catch { return String(url || ''); } };
 
+/** A 401 means a bad token, unless Canvas marks it as missing permission. Its wording is in the account's language, so the status word decides. */
+export function tokenRejected(status, body) {
+  if (status !== 401) return false;
+  const text = typeof body === 'string' ? body : JSON.stringify(body ?? '');
+  return !/"status"\s*:\s*"unauthorized"|not authorized/i.test(text);
+}
+
 /** Turn an HTTP failure into something a person (and the model) can act on. */
 export function explainStatus(status, url, body, { base = '' } = {}) {
   const said = canvasMessage(body);
@@ -80,11 +87,14 @@ export function explainStatus(status, url, body, { base = '' } = {}) {
   const where = `(HTTP ${status} at ${shortPath(url)})`;
   const settings = base ? `${base}/profile/settings` : 'Canvas > Account > Settings';
   const rateLimited = lower.includes('rate limit');
-  if (status === 401 && !lower.includes('not authorized')) {
+  if (tokenRejected(status, body)) {
     return `Your Canvas token was rejected: it expired, was deleted, or was copied wrong. Canvas makes student tokens expire (often after 30 to 120 days). Make a new one at ${settings} (Approved Integrations, + New Access Token) and put it in your AI app's Canvas settings. On Windows, the free Installer Assistant's Auto update can swap it everywhere at once. ${where}`;
   }
   if (status === 429 || (status === 403 && rateLimited)) {
     return `Canvas is rate-limiting requests right now. Wait a minute and try again; this server already slows itself down. ${where}`;
+  }
+  if (lower.includes('require_initial_post')) {
+    return `You have to post in this discussion before you can read what others wrote. ${where}`;
   }
   if (status === 401 || status === 403) {
     return `Canvas says your account isn't allowed to do this. Your school or teacher may have turned the feature off, or it's only for teachers. Nothing was changed. ${where}${said ? ` Canvas said: ${said}` : ''}`;
@@ -330,7 +340,7 @@ export class CanvasClient {
         if (!res.ok) {
           let b = '';
           try { b = await res.text(); } catch { /* ignore */ }
-          throw new CanvasError(explainStatus(res.status, url, b, { base: this.base }), { status: res.status, url, body: b });
+          throw new CanvasError(explainStatus(res.status, url, b, { base: this.base }), { status: res.status, url, body: b, ...(tokenRejected(res.status, b) ? { code: 'TOKEN' } : {}) });
         }
 
         if (!expectJson) return { res, data: null, link: res.headers.get('link') };
@@ -361,9 +371,10 @@ export class CanvasClient {
 
   /**
    * Follow rel="next" Link headers until exhausted or `max` items collected.
-   * Header names are not case-guaranteed, so parsing is case-insensitive.
+   * Header names are not case-guaranteed, so parsing is case-insensitive. `until(item)` ends a newest-first list at the
+   * first page whose last item is old enough.
    */
-  async paginate(p, params, { max = 500, ttl, quiet = false } = {}) {
+  async paginate(p, params, { max = 500, ttl, quiet = false, until } = {}) {
     const key = `PAGES ${this.cacheKey('GET', p, params)}|${max}`;
     const useTtl = ttl === undefined ? this.ttl : ttl;
     // A list that stops at `max` or the page limit while Canvas has more is noted on the tool call, so its answer
@@ -382,6 +393,7 @@ export class CanvasClient {
       if (Array.isArray(data)) out.push(...data);
       else if (data) { out.push(data); break; }
       next = parseNextLink(link);
+      if (until && out.length && until(out[out.length - 1])) next = null;
     }
     const sliced = out.slice(0, max);
     const cut = out.length > max || (Boolean(next) && (out.length >= max || guard >= 25));

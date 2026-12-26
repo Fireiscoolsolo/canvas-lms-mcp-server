@@ -2,39 +2,31 @@
 // and study plans. Registered by core/index.js; ctx carries the shared client, helpers and config.
 import { z } from 'zod';
 import { buildIcs, deadlineEvent } from '../ics.js';
-import { planStudyBlocks } from '../study-plan.js';
+import { parseClock, planStudyBlocks } from '../study-plan.js';
 
 const PLANNABLE = ['assignment', 'quiz', 'discussion_topic', 'wiki_page', 'planner_note', 'calendar_event', 'announcement', 'assessment_request', 'sub_assignment'];
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, fail, omitEmpty, friendly, localize, dayKey, daysFromNow, activeCourses, saveDownload, ID, LIMIT, BASE, TZ } = ctx;
+  const { tool, get, canvas, ok, fail, omitEmpty, friendly, localize, dayKey, dayRange, addDays, activeCourses, me, parts, plannerItem, dueWork, calendarEvents, saveDownload, ID, LIMIT, BASE, TZ } = ctx;
 
   const P = 'planner';
-  const absolute = (url) => (!url ? undefined : /^https?:\/\//i.test(url) ? url : `${BASE}${url}`);
-  const me = () => canvas.get('/users/self', null, { ttl: 3600000 });
-  const courseNames = async () => new Map((await activeCourses().catch(() => [])).map((c) => [String(c.id), c.name]));
-  const dueOf = (i) => i.plannable?.due_at || i.plannable?.todo_date || i.plannable_date || null;
+  const today = () => dayKey(Date.now());
 
   function plannerRow(i, names) {
-    const due = dueOf(i);
+    const { type, id, title, course, course_id: courseId, due_at: due, points, url, redo } = plannerItem(i);
+    const s = i.submissions || {};
     return omitEmpty({
-      type: i.plannable_type, plannable_id: i.plannable_id,
-      title: i.plannable?.title || i.plannable?.name || '(untitled)',
-      course: names.get(String(i.course_id)) || i.context_name, course_id: i.course_id,
+      type, plannable_id: id, title, course: names.get(courseId) || course, course_id: courseId,
       due_at: due, due_local: friendly(due),
-      points: i.plannable?.points_possible,
-      submitted: i.submissions?.submitted || undefined, graded: i.submissions?.graded || undefined,
-      missing: i.submissions?.missing || undefined, late: i.submissions?.late || undefined,
+      // An announcement or a class meeting has a time, but nothing is due then.
+      posted_at: due || type !== 'announcement' ? undefined : i.plannable_date,
+      starts_at: due || type !== 'calendar_event' ? undefined : i.plannable?.start_at || i.plannable_date,
+      points,
+      submitted: s.submitted || undefined, graded: s.graded || undefined, excused: s.excused || undefined,
+      missing: s.missing || undefined, late: s.late || undefined, teacher_asked_to_redo: redo || undefined,
       done: i.planner_override?.marked_complete || undefined, dismissed: i.planner_override?.dismissed || undefined,
-      url: absolute(i.html_url),
+      url,
     });
-  }
-
-  // Course contexts for calendar queries. Canvas accepts at most 10 context codes per request.
-  async function contextCodes(courseIds) {
-    const user = await me();
-    const ids = courseIds?.length ? courseIds : (await activeCourses().catch(() => [])).map((c) => String(c.id));
-    return [`user_${user.id}`, ...ids.slice(0, 9).map((id) => `course_${id}`)];
   }
 
   // ---- Seeing what is on your plate ----------------------------------------
@@ -50,15 +42,14 @@ export default function register(ctx) {
       limit: LIMIT,
     },
     handler: async (a) => {
-      const [items, names] = [
-        await canvas.paginate('/planner/items', {
-          start_date: a.start_date || dayKey(Date.now()), end_date: a.end_date || dayKey(daysFromNow(14)),
-          filter: a.incomplete_only ? 'incomplete_items' : undefined,
-          context_codes: a.course_id ? [`course_${a.course_id}`] : undefined,
-        }, { max: a.limit || 200, ttl: 30000 }),
-        await courseNames(),
-      ];
-      const rows = items.map((i) => plannerRow(i, names)).sort((x, y) => new Date(x.due_at || 0) - new Date(y.due_at || 0));
+      const items = await canvas.paginate('/planner/items', {
+        ...dayRange(a.start_date || today(), a.end_date || addDays((a.start_date || today()).slice(0, 10), 14)),
+        filter: a.incomplete_only ? 'incomplete_items' : undefined,
+        context_codes: a.course_id ? [`course_${a.course_id}`] : undefined,
+      }, { max: a.limit || 200, ttl: 30000 });
+      const names = new Map((await activeCourses().catch(() => [])).map((c) => [String(c.id), c.name]));
+      const when = (r) => Date.parse(r.due_at || r.starts_at || r.posted_at || 0);
+      const rows = items.filter((i) => !a.incomplete_only || plannerItem(i).open).map((i) => plannerRow(i, names)).sort((x, y) => when(x) - when(y));
       return ok({ count: rows.length, timezone: TZ, items: rows });
     },
   });
@@ -186,24 +177,19 @@ export default function register(ctx) {
     },
     handler: async (a) => {
       const days = a.days || 60;
-      const [items, names] = [
-        await canvas.paginate('/planner/items', { start_date: dayKey(Date.now()), end_date: dayKey(daysFromNow(days)), filter: a.include_completed ? undefined : 'incomplete_items' }, { max: 1000, ttl: 0 }),
-        await courseNames(),
-      ];
       const host = BASE ? new URL(BASE).hostname : 'canvas';
-      const events = items.filter((i) => dueOf(i) && i.plannable_type !== 'calendar_event').map((i) => deadlineEvent({
-        id: i.plannable_id, type: i.plannable_type, title: i.plannable?.title || i.plannable?.name || 'Canvas item',
-        course: names.get(String(i.course_id)) || i.context_name, due: dueOf(i), url: absolute(i.html_url), points: i.plannable?.points_possible,
-      }, host));
+      const part = parts();
+      const events = (await dueWork({ days, all: a.include_completed, max: 1000, ttl: 0 })).filter((i) => i.type !== 'calendar_event')
+        .map((i) => deadlineEvent({ id: i.id, type: i.type, title: i.title, course: i.course, due: i.due_at, url: i.url, points: i.points }, host));
       if (a.include_events) {
-        const cal = await canvas.paginate('/calendar_events', { type: 'event', start_date: dayKey(Date.now()), end_date: dayKey(daysFromNow(days)), context_codes: await contextCodes() }, { max: 500, ttl: 0 }).catch(() => []);
-        for (const e of cal) events.push({ uid: `event-${e.id}@${host}`, title: e.title, start: e.start_at, end: e.end_at, location: e.location_name, url: e.html_url, description: e.context_name });
+        const cal = await part.read('calendar events', () => calendarEvents({ from: today(), to: addDays(today(), days), ttl: 0 }), []);
+        for (const e of cal) events.push({ uid: `event-${e.id}@${host}`, title: e.title, start: e.start_at, end: e.end_at, allDay: e.all_day ? e.all_day_date || dayKey(e.start_at) : undefined, location: e.location_name, url: e.html_url, description: e.context_name });
       }
       if (!events.length) return ok({ events: 0, note: `Nothing with a date in the next ${days} days.` });
       const text = buildIcs(events, { name: 'Canvas deadlines', remindMinutes: a.remind_minutes_before ?? 1440 });
       const saved = await saveDownload({ text, name: 'canvas-deadlines.ics', contentType: 'text/calendar' });
       return ok({
-        saved_to: saved.saved_to, events: events.length, days_ahead: days,
+        saved_to: saved.saved_to, events: events.length, days_ahead: days, could_not_check: part.list(),
         how_to_import: 'Google Calendar: Settings > Import & export > Import. Apple Calendar: File > Import. Outlook: Add calendar > Upload from file. Importing again later adds the new deadlines without duplicating old ones.',
         live_feed_instead: 'For a calendar that updates itself, use get_calendar_feed_url.',
       }, `Saved ${events.length} items to an .ics file.`, { links: [saved.link] });
@@ -212,54 +198,55 @@ export default function register(ctx) {
 
   // ---- Daily briefing --------------------------------------------------------
 
+  /** The Zoom, Teams or Meet address in an event, so an online class can be opened straight from the briefing. */
+  const meetingLink = (e) => /https:\/\/(?:[\w-]+\.)*(?:zoom\.us|teams\.microsoft\.com|teams\.live\.com|meet\.google\.com)\/[^\s"'<>]+/i.exec(`${e.location_name || ''} ${e.location_address || ''} ${e.description || ''}`)?.[0].replaceAll('&amp;', '&');
+
   const Item = z.object({
     title: z.string(), course: z.string().optional(), type: z.string().optional(),
     due_at: z.string().optional(), due_local: z.string().optional(), points: z.number().optional(), url: z.string().optional(),
   });
   tool({
     name: 'daily_briefing', group: P,
-    description: 'Today at a glance: today\'s classes and events, what is due today and tomorrow, missing work, grades posted in the last day, unread announcements and your unread inbox count, in one call.',
+    description: 'Today at a glance: today\'s classes and events, what is due today and tomorrow, missing work, grades posted in the last day, unread announcements and your unread inbox count, in one call. could_not_check names anything Canvas refused; those numbers are left out.',
     output: {
       date: z.string(), timezone: z.string(),
-      events_today: z.array(z.object({ title: z.string(), start_local: z.string().optional(), end_local: z.string().optional(), location: z.string().optional(), course: z.string().optional() })),
-      due_today: z.array(Item), due_tomorrow: z.array(Item),
-      missing_count: z.number(), missing: z.array(Item),
-      new_grades: z.array(z.object({ assignment: z.string(), course: z.string().optional(), score: z.number().optional(), grade: z.string().optional(), points_possible: z.number().optional() })),
-      unread_announcements: z.array(z.object({ title: z.string(), course: z.string().optional(), posted_local: z.string().optional() })),
+      events_today: z.array(z.object({ title: z.string(), start_local: z.string().optional(), end_local: z.string().optional(), location: z.string().optional(), course: z.string().optional(), join_link: z.string().optional() })).optional(),
+      due_today: z.array(Item).optional(), due_tomorrow: z.array(Item).optional(),
+      missing_count: z.number().optional(), missing: z.array(Item).optional(),
+      new_grades: z.array(z.object({ assignment: z.string(), course: z.string().optional(), score: z.number().optional(), grade: z.string().optional(), points_possible: z.number().optional() })).optional(),
+      unread_announcements: z.array(z.object({ title: z.string(), course: z.string().optional(), posted_local: z.string().optional() })).optional(),
       unread_inbox: z.number().nullable(),
+      could_not_check: z.array(z.string()).optional(),
     },
     handler: async () => {
       const now = Date.now();
-      const today = dayKey(now);
-      const tomorrow = dayKey(now + 86400000);
-      const names = await courseNames();
-      const codes = await contextCodes().catch(() => []);
-      const [planner, events, missing, stream, unread] = [
-        await canvas.paginate('/planner/items', { start_date: today, end_date: tomorrow, filter: 'incomplete_items' }, { max: 200, ttl: 30000 }).catch(() => []),
-        await canvas.paginate('/calendar_events', { type: 'event', start_date: today, end_date: today, context_codes: codes }, { max: 100, ttl: 60000 }).catch(() => []),
-        await canvas.paginate('/users/self/missing_submissions', { include: ['course'], filter: ['submittable'] }, { max: 100, ttl: 60000 }).catch(() => []),
-        await canvas.paginate('/users/self/activity_stream', { only_active_courses: true }, { max: 100, ttl: 30000 }).catch(() => []),
-        await canvas.get('/conversations/unread_count', null, { ttl: 30000 }).catch(() => null),
-      ];
+      const day = today();
+      const tomorrow = addDays(day, 1);
+      const part = parts();
+      const due = await part.read('what is due', () => dueWork({ days: 1, wholeToday: true }));
+      const events = await part.read('calendar events', () => calendarEvents({ from: day, to: day }));
+      const missing = await part.read('missing work', () => canvas.paginate('/users/self/missing_submissions', { include: ['course'], filter: ['submittable'] }, { max: 100, ttl: 60000 }));
+      const stream = await part.read('new grades and announcements', () => canvas.paginate('/users/self/activity_stream', { only_active_courses: true }, { max: 300, ttl: 30000, quiet: true, until: (s) => new Date(s.updated_at || s.created_at).getTime() < now - 7 * 86400000 }));
+      const unread = await part.read('inbox', () => canvas.get('/conversations/unread_count', null, { ttl: 30000 }));
+      const names = new Map((await activeCourses().catch(() => [])).map((c) => [String(c.id), c.name]));
       const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? undefined : Number(v));
-      const item = (i) => omitEmpty({ title: String(i.plannable?.title || i.plannable?.name || '(untitled)'), course: names.get(String(i.course_id)) || i.context_name, type: i.plannable_type, due_at: dueOf(i), due_local: friendly(dueOf(i)), points: num(i.plannable?.points_possible), url: absolute(i.html_url) });
-      const dueRows = planner.filter((i) => dueOf(i)).sort((x, y) => new Date(dueOf(x)) - new Date(dueOf(y)));
-      const dayAgo = now - 86400000;
-      const weekAgo = now - 7 * 86400000;
+      const item = (i) => omitEmpty({ title: i.redo ? `${i.title} (your teacher asked you to redo this)` : i.title, course: i.course, type: i.type, due_at: i.due_at, due_local: friendly(i.due_at), points: num(i.points), url: i.url });
+      const since = (days) => (s) => new Date(s.updated_at || s.created_at).getTime() > now - days * 86400000;
       const data = {
         date: new Date(now).toLocaleDateString('en-US', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), timezone: TZ,
-        events_today: events.map((e) => omitEmpty({ title: String(e.title || '(untitled)'), start_local: e.all_day ? 'all day' : localize(e.start_at), end_local: e.all_day ? undefined : localize(e.end_at), location: e.location_name, course: e.context_name })),
-        due_today: dueRows.filter((i) => dayKey(dueOf(i)) === today).map(item),
-        due_tomorrow: dueRows.filter((i) => dayKey(dueOf(i)) === tomorrow).map(item),
-        missing_count: missing.length,
-        missing: missing.slice(0, 8).map((m) => omitEmpty({ title: String(m.name || '(untitled)'), course: m.course?.name, due_at: m.due_at, due_local: friendly(m.due_at), points: num(m.points_possible), url: m.html_url })),
-        new_grades: stream.filter((s) => s.type === 'Submission' && (s.score != null || s.grade) && new Date(s.updated_at || s.created_at).getTime() > dayAgo)
+        events_today: events?.map((e) => omitEmpty({ title: String(e.title || '(untitled)'), start_local: e.all_day ? 'all day' : localize(e.start_at), end_local: e.all_day ? undefined : localize(e.end_at), location: e.location_name, course: e.context_name, join_link: meetingLink(e) })),
+        due_today: due?.filter((i) => dayKey(i.due_at) === day).map(item),
+        due_tomorrow: due?.filter((i) => dayKey(i.due_at) === tomorrow).map(item),
+        missing_count: missing?.length,
+        missing: missing?.slice(0, 8).map((m) => omitEmpty({ title: String(m.name || '(untitled)'), course: m.course?.name, due_at: m.due_at, due_local: friendly(m.due_at), points: num(m.points_possible), url: m.html_url })),
+        new_grades: stream?.filter((s) => s.type === 'Submission' && (s.score != null || s.grade) && since(1)(s))
           .map((s) => omitEmpty({ assignment: String(s.assignment?.name || s.title || 'An assignment'), course: names.get(String(s.course_id)), score: num(s.score), grade: s.grade != null ? String(s.grade) : undefined, points_possible: num(s.assignment?.points_possible) })),
-        unread_announcements: stream.filter((s) => s.type === 'Announcement' && s.read_state === false && new Date(s.created_at).getTime() > weekAgo)
+        unread_announcements: stream?.filter((s) => s.type === 'Announcement' && s.read_state === false && since(7)(s))
           .map((s) => omitEmpty({ title: String(s.title || '(untitled)'), course: names.get(String(s.course_id)), posted_local: friendly(s.created_at) })),
         unread_inbox: num(unread?.unread_count) ?? null,
+        could_not_check: part.list(),
       };
-      return ok(data, null, { structured: data });
+      return ok(data, null, { structured: JSON.parse(JSON.stringify(data)) });
     },
   });
 
@@ -270,8 +257,8 @@ export default function register(ctx) {
     description: 'Propose study blocks for everything due in the next N days: estimates the hours each item needs, then spreads them over the days before each deadline inside your study hours, around your Canvas calendar. Read-only; use schedule_study_plan to put the blocks on your calendar.',
     schema: {
       days: z.number().int().positive().max(60).optional().describe('How many days ahead to plan. Default 14.'),
-      day_start: z.string().optional().describe('Earliest study time each day, 24-hour "HH:MM". Default "16:00".'),
-      day_end: z.string().optional().describe('Latest study time each day, 24-hour "HH:MM". Default "21:00".'),
+      day_start: z.string().optional().describe('Earliest study time each day, such as "16:00" or "4pm". Default "16:00".'),
+      day_end: z.string().optional().describe('Latest study time each day, such as "21:00" or "9pm"; a time after midnight is fine. Default "21:00".'),
       max_hours_per_day: z.number().positive().max(12).optional().describe('Most study hours per day. Default 3.'),
       block_minutes: z.number().int().min(15).max(240).optional().describe('Length of each study block in minutes. Default 60.'),
       skip_weekends: z.boolean().optional().describe('If true, plan nothing on Saturdays and Sundays.'),
@@ -279,25 +266,25 @@ export default function register(ctx) {
     },
     handler: async (a) => {
       const days = a.days || 14;
-      const names = await courseNames();
-      const items = await canvas.paginate('/planner/items', {
-        start_date: dayKey(Date.now()), end_date: dayKey(daysFromNow(days)), filter: 'incomplete_items',
-        context_codes: a.course_id ? [`course_${a.course_id}`] : undefined,
-      }, { max: 300, ttl: 30000 });
-      const busy = await canvas.paginate('/calendar_events', { type: 'event', start_date: dayKey(Date.now()), end_date: dayKey(daysFromNow(days)), context_codes: await contextCodes() }, { max: 500, ttl: 60000 })
-        .then((evs) => evs.filter((e) => !e.all_day).map((e) => ({ start: e.start_at, end: e.end_at })))
-        .catch(() => []);
-      const work = items.filter((i) => dueOf(i)).map((i) => ({
-        title: i.plannable?.title || i.plannable?.name || 'Canvas item', type: i.plannable_type, points: i.plannable?.points_possible,
-        due_at: dueOf(i), course: names.get(String(i.course_id)) || i.context_name, course_id: i.course_id ? String(i.course_id) : undefined,
-      }));
-      const plan = planStudyBlocks(work, { dayStart: a.day_start, dayEnd: a.day_end, maxHoursPerDay: a.max_hours_per_day, blockMinutes: a.block_minutes, skipWeekends: a.skip_weekends, busy });
+      for (const t of [a.day_start, a.day_end]) if (t && parseClock(t) === undefined) return fail(`"${t}" isn't a time I can read. Use one like "16:00" or "4pm".`);
+      const part = parts();
+      const due = await dueWork({ days, course_id: a.course_id });
+      const missing = await part.read('missing work', () => canvas.paginate('/users/self/missing_submissions', { include: ['course'], filter: ['submittable'] }, { max: 100, ttl: 60000 }), []);
+      const busy = (await part.read('your calendar, so blocks may overlap a class', () => calendarEvents({ from: today(), to: addDays(today(), days) }), []))
+        .filter((e) => !e.all_day).map((e) => ({ start: e.start_at, end: e.end_at }));
+      const work = [
+        ...missing.filter((m) => !a.course_id || String(m.course_id) === String(a.course_id))
+          .map((m) => ({ title: m.name || 'Missing work', type: 'assignment', points: m.points_possible, due_at: m.due_at, course: m.course?.name, course_id: String(m.course_id), overdue: true })),
+        ...due.map((i) => ({ title: i.title, type: i.type, points: i.points, due_at: i.due_at, course: i.course, course_id: i.course_id })),
+      ];
+      const plan = planStudyBlocks(work, { tz: TZ, dayStart: a.day_start, dayEnd: a.day_end, maxHoursPerDay: a.max_hours_per_day, blockMinutes: a.block_minutes, skipWeekends: a.skip_weekends, busy });
       const short = plan.items.filter((i) => i.unscheduled_hours > 0);
       return ok(omitEmpty({
         window_days: days, timezone: TZ,
         total_study_hours: Number(plan.blocks.reduce((t, b) => t + (new Date(b.end) - new Date(b.start)) / 3600000, 0).toFixed(1)),
         blocks: plan.blocks.map((b) => omitEmpty({ title: b.title, when: friendly(b.start), start: b.start, end: b.end, course: b.course, course_id: b.course_id, due: friendly(b.due_at) })),
         per_item: plan.items,
+        could_not_check: part.list(),
         could_not_fit: short.length ? short.map((i) => `${i.title}: ${i.unscheduled_hours}h more than fits before it is due. Start earlier, raise max_hours_per_day or widen the study hours.`) : undefined,
         how_estimates_work: 'Exams 6h, projects and papers 4-10h, quizzes 1.5h, discussions 1h, other work 1-5h by points. These are rough; adjust them with the user.',
         next_step: 'To put these on the Canvas calendar (or as planner notes), call schedule_study_plan with the blocks the user wants.',
@@ -309,7 +296,7 @@ export default function register(ctx) {
     const user = await me();
     const created = [];
     const failed = [];
-    for (const b of a.blocks.slice(0, 60)) {
+    for (const b of a.blocks) {
       try {
         if (a.add_to === 'planner') {
           const r = await canvas.post('/planner_notes', omitEmpty({ title: b.title, todo_date: b.start, details: `Study block until ${localize(b.end)}.`, course_id: b.course_id }));
@@ -323,8 +310,8 @@ export default function register(ctx) {
     return ok(omitEmpty({ added_to: a.add_to === 'planner' ? 'Canvas planner notes' : 'your Canvas calendar', created: created.length, items: created, failed }), `Added ${created.length} study block${created.length === 1 ? '' : 's'}.`);
   };
   scheduleBlocks.preview = async (a) => ({
-    action: `Add ${Math.min(a.blocks.length, 60)} study blocks to ${a.add_to === 'planner' ? 'your Canvas planner' : 'your Canvas calendar'}`,
-    blocks: a.blocks.slice(0, 60).map((b) => `${b.title}, ${friendly(b.start)}`),
+    action: `Add ${a.blocks.length} study blocks to ${a.add_to === 'planner' ? 'your Canvas planner' : 'your Canvas calendar'}`,
+    blocks: a.blocks.map((b) => `${b.title}, ${friendly(b.start)}`),
     visible_to: 'only you',
   });
   tool({
@@ -336,7 +323,7 @@ export default function register(ctx) {
         start: z.string().describe('Start, ISO 8601.'),
         end: z.string().describe('End, ISO 8601.'),
         course_id: z.string().optional().describe('Optional course ID.'),
-      })).min(1).describe('The blocks to add, usually copied from study_plan.'),
+      })).min(1).max(60).describe('The blocks to add, usually copied from study_plan. At most 60; send the rest in a second call.'),
       add_to: z.enum(['calendar', 'planner']).optional().describe('"calendar" (default) for timed calendar events, or "planner" for to-do notes.'),
     },
     handler: scheduleBlocks,

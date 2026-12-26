@@ -93,7 +93,7 @@ export default function register(ctx) {
       const token = await tokenWatch.check();
       return ok({
         base_url: BASE, api_root: API, writes_enabled: ALLOW_WRITES, ...profileFacts,
-        tools_registered: registry.length, tools_skipped: skipped(), timezone: TZ,
+        tools_registered: registry.length, tools_skipped: skipped(), timezone: TZ, timezone_problem: cfg.tzProblem,
         token: token?.expires_at ? { expires: localize(token.expires_at), days_left: Math.floor((new Date(token.expires_at) - Date.now()) / 86400000) } : token ? { expires: 'never' } : 'Could not read the token\'s expiry (your school may hide it).',
         rate_limit: { last_cost: canvas.lastCost, remaining: canvas.lastRemaining },
         checks: results,

@@ -67,7 +67,7 @@ test('HTML becomes readable text that keeps structure', () => {
   assert.match(t, /^- Bring goggles$/m);
   assert.match(t, /\| Part \| Points \|\n\| --- \| --- \|\n\| Data \| 10 \|/);
   assert.match(t, /\[image: Diagram\]/);
-  assert.match(t, /\[embedded content: Lecture\]/);
+  assert.match(t, /\[embedded content: Lecture, https:\/\/video\.example\/1\]/);
   assert.ok(!t.includes('evil'));
   assert.ok(t.endsWith('—'));
 });
@@ -111,7 +111,7 @@ test('.ics files follow the calendar format', () => {
   assert.ok(ics.endsWith('END:VCALENDAR\r\n'));
   assert.match(ics, /DTSTART:20261107T042900Z\r\nDTEND:20261107T045900Z/);
   assert.match(ics, /SUMMARY:Due: Essay\\; draft\\, v2 \(ENG\)/);
-  assert.match(ics, /TRIGGER:-PT60M/);
+  assert.match(ics, /TRIGGER;RELATED=END:-PT60M/);
   assert.match(ics, /UID:assignment-5@s\.example\.edu/);
   for (const line of fold(`DESCRIPTION:${'é'.repeat(100)}`).split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75);
 });

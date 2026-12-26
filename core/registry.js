@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { ElicitResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { TOOL_DOCS, documentParams, titleFor } from './tool-docs.js';
-import { CanvasError, callContext, hideAddresses } from './canvas-client.js';
+import { CanvasError, callContext, checkStopped, hideAddresses } from './canvas-client.js';
 import { ok, fail, pick, omitEmpty, addLocalDates, pageOf, capText, trimToFit, DEFAULT_PAGE_SIZE } from './format.js';
 import { applyFence, fenceComments, fenceProse } from './text.js';
 import { profileById } from './profiles.js';
@@ -23,7 +23,7 @@ const unsafeId = (args) => Object.keys(args).find((k) => (k === 'id' || /_ids?$/
 const TOKEN_MINUTES = 5;
 
 // Facts about the target a confirmation is tied to. If one changes after the preview, the preview no longer says what would happen.
-const TARGET_STATE = ['assignment_id', 'due_at', 'allowed_attempts', 'attempts_used', 'already_submitted_at', 'file_size_bytes', 'file_sha256', 'updated_at', 'last_message_at', 'start_at', 'end_at'];
+const TARGET_STATE = ['assignment_id', 'due_at', 'allowed_attempts', 'attempts_used', 'already_submitted_at', 'file_size_bytes', 'file_sha256', 'updated_at', 'last_message_at', 'start_at', 'end_at', 'files'];
 
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 const digest = (v) => crypto.createHash('sha256').update(JSON.stringify(sorted(v))).digest();
@@ -41,18 +41,22 @@ export function annotationsFor({ name, write, confirm, offline, local }) {
   };
 }
 
-/** A short, readable summary of a dry-run preview for the app's confirmation dialog. */
+const SHOWN_CHARS = 6000;
+const SHOWN_END = 500;
+/** The whole text, or its start and its end with a count of what is missing. The end matters: planted text would sit there. */
+const shorten = (s) => (s.length <= SHOWN_CHARS ? s : `${s.slice(0, SHOWN_CHARS - SHOWN_END)}\n[… ${(s.length - SHOWN_CHARS).toLocaleString('en-US')} more characters not shown here. It ends with:]\n${s.slice(-SHOWN_END)}`);
+
+/** A readable summary of a preview for the app's confirmation dialog. */
 export function confirmMessage(name, preview) {
   const lines = [`${preview?.action ? String(preview.action) : titleFor(name)}?`, ''];
   for (const [k, v] of Object.entries(preview || {})) {
     if (k === 'action' || v === null || v === undefined || v === '') continue;
     const shown = Array.isArray(v)
       ? v.map((x) => (x && typeof x === 'object' ? x.resolved_name || x.name || x.title || JSON.stringify(x) : x)).join(', ')
-      : typeof v === 'object' ? null : String(v);
-    if (shown) lines.push(`${k.replace(/_/g, ' ')}: ${shown.length > 400 ? `${shown.slice(0, 400)}…` : shown}`);
+      : typeof v === 'object' ? Object.entries(v).filter(([, x]) => x !== null && x !== undefined && x !== '').map(([n, x]) => `${n.replace(/_/g, ' ')} ${typeof x === 'object' ? JSON.stringify(x) : x}`).join(', ') : String(v);
+    if (shown) lines.push(`${k.replace(/_/g, ' ')}: ${shorten(shown)}`);
   }
-  const text = lines.join('\n');
-  return text.length > 2000 ? `${text.slice(0, 2000)}…` : text;
+  return lines.join('\n');
 }
 
 /** How long a tool that only reads may run. Longer than the 15 minutes a confirmation question waits for an answer. */
@@ -107,26 +111,24 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
 
   /**
    * Ask the user to confirm through the app itself (MCP elicitation) when the app supports it.
-   * Returns 'accept', 'decline', or 'unsupported' (the caller then falls back to the confirm=true dry run).
+   * Returns 'accept', 'decline', 'unanswered', or 'unsupported' for an app that has no such question (the caller then
+   * falls back to the preview and one-time token). An app that can ask but failed, or got no answer, is never
+   * 'unsupported': that would hand the decision to the AI.
    */
   async function askToConfirm(name, preview, extra) {
     if (!elicitation || !server.server.getClientCapabilities()?.elicitation) return 'unsupported';
     const params = {
       message: confirmMessage(name, preview),
-      requestedSchema: {
-        type: 'object',
-        properties: { confirm: { type: 'boolean', title: 'Yes, do it', description: 'Other people may see this, and it cannot be fully undone.', default: false } },
-        required: ['confirm'],
-      },
+      requestedSchema: { type: 'object', properties: {} }, // nothing to fill in: the app's own Accept button is the yes
     };
     try {
       const send = typeof extra?.sendRequest === 'function'
         ? (req, opts) => extra.sendRequest(req, ElicitResultSchema, opts)
         : (req, opts) => server.server.request(req, ElicitResultSchema, opts);
-      const r = await send({ method: 'elicitation/create', params }, { timeout: 15 * 60000 });
-      return r.action === 'accept' && r.content?.confirm === true ? 'accept' : 'decline';
-    } catch {
-      return 'unsupported';
+      const r = await send({ method: 'elicitation/create', params }, { timeout: 15 * 60000, signal: extra?.signal });
+      return r.action === 'accept' && r.content?.confirm !== false ? 'accept' : 'decline';
+    } catch (e) {
+      return e?.code === -32601 ? 'unsupported' : 'unanswered'; // -32601: the app doesn't know this kind of question
     }
   }
 
@@ -164,10 +166,14 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
     const { confirm: _confirm, confirm_token: token, ...request } = args;
     if (token) canvas.cache.clear(); // the check below must see Canvas as it is now
     const details = (typeof showPreview === 'function' ? await showPreview(request, io) : null) || request;
-    const run = async () => finish(await handler({ ...request, confirm: true }, io));
+    const run = async () => {
+      checkStopped(extra?.signal); // a yes that arrives after the call was stopped must not send anything
+      return finish(await handler({ ...request, confirm: true }, io));
+    };
     const answer = await askToConfirm(name, details, extra);
     if (answer !== 'unsupported') track.confirmed_by = 'asked in the app';
     if (answer === 'accept') return run();
+    if (answer === 'unanswered') { track.outcome = 'cancelled'; return ok(details, 'No answer came back from the question in the app, so nothing was sent to Canvas. Tell the user, and only try again if they ask for it.'); }
     if (answer === 'decline') { track.outcome = 'cancelled'; return ok(details, 'Cancelled. Nothing was sent to Canvas.'); }
     track.confirmed_by = 'preview and one-time token';
     const key = `${name}:${digest(request).toString('hex')}`;
@@ -297,9 +303,9 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
 
   /**
    * Shorthand for a plain GET tool. Paginated tools show one page at a time (limit items, default 50) and say when
-   * there is more. Text other people wrote (fenceFields, comments) is fenced; timestamps get readable companions.
+   * there is more. map(row) trims or adds to a record before the fields are picked. Text other people wrote (fenceFields, comments) is fenced; timestamps get readable companions.
    */
-  function get({ name, description, path: pathFn, schema = {}, params, paginate = false, max = 200, fields, fenceFields, comments = false, ttl, group }) {
+  function get({ name, description, path: pathFn, schema = {}, params, paginate = false, max = 200, fields, map, fenceFields, comments = false, ttl, group }) {
     const shape = paginate ? { ...schema, limit: schema.limit || LIMIT, page: PAGE } : schema;
     tool({
       name, description, schema: shape, group,
@@ -316,6 +322,7 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
         } else {
           data = await canvas.get(p, q, { ttl });
         }
+        if (map) data = Array.isArray(data) ? data.map(map) : map(data);
         if (fields) data = pick(data, fields);
         if (fenceFields) data = applyFence(data, fenceFields, name);
         if (comments) data = fenceComments(data, `${name.replace(/_/g, ' ')}`);

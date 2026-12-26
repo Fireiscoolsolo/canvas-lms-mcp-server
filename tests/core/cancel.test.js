@@ -51,7 +51,7 @@ test('a read that runs too long is stopped, and says so', { timeout: 30000 }, as
   } finally { await s.close(); }
 });
 
-test('a change to Canvas finishes even if the app stops waiting', { timeout: 30000 }, async () => {
+test('a change already on its way to Canvas finishes even if the app stops waiting', { timeout: 30000 }, async () => {
   const seen = [];
   const annotation = { ...sample('1'), annotatable_attachment_id: '5', submission_types: ['student_annotation'] };
   const s = await connect({
@@ -66,7 +66,7 @@ test('a change to Canvas finishes even if the app stops waiting', { timeout: 300
     assert.ok(token, preview.content[0].text);
     const stop = new AbortController();
     const call = s.client.callTool({ name: 'submit_annotation_assignment', arguments: { ...args, confirm: true, confirm_token: token } }, undefined, { signal: stop.signal });
-    await sleep(60);
+    while (!seen.some((r) => r.method === 'POST')) await sleep(5);
     stop.abort();
     await assert.rejects(call);
     await sleep(1200);

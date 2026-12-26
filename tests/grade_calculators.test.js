@@ -65,7 +65,7 @@ test('detects impossible grade target', () => {
   );
 });
 
-test('reports drop-lowest rules without applying them locally', () => {
+test('reports drop-lowest rules and applies them', () => {
   const rules = { drop_lowest: 1, drop_highest: 0, never_drop: [] };
 
   const groups = [{
@@ -91,7 +91,7 @@ test('reports drop-lowest rules without applying them locally', () => {
   );
 
   assert.deepEqual(result.groups[0].drop_rules, rules);
-  assert.equal(result.groups[0].group_percent, 50);
+  assert.equal(result.groups[0].group_percent, 80);
 });
 
 test('calculates remaining scores for ungraded assignments', () => {
@@ -181,7 +181,7 @@ test('calculateGpa weights by credits, prefers Canvas letters and excludes pass-
   assert.deepEqual(r.courses.map((c) => c.letter), ['A-', 'B+']);
   assert.deepEqual(r.excluded.map((e) => e.course), ['Gym', 'New class']);
   assert.match(r.excluded[0].reason, /"P" isn't a letter grade/);
-  assert.equal(r.note, undefined);
+  assert.match(r.note, /^Letters marked "estimated"/);
 });
 
 test('calculateGpa what-if, default credits and weighted extra points', () => {

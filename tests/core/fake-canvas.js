@@ -17,7 +17,7 @@ export function sample(id = '1') {
     id, name: `Sample ${id}`, title: `Sample ${id}`, display_name: `notes-${id}.txt`, filename: `notes-${id}.txt`,
     'content-type': 'text/plain', size: 12, url: `${BASE}/files/${id}/download`, html_url: `/courses/1/assignments/${id}`,
     course_id: '1', course_code: 'BIO-101', workflow_state: 'active', due_at: soon(30), start_at: soon(20), end_at: soon(21),
-    created_at: soon(-5), updated_at: soon(-1), posted_at: soon(-2), points_possible: 10, submission_types: ['online_text_entry'],
+    created_at: soon(-5), updated_at: soon(-1), posted_at: soon(-2), points_possible: 10, submission_types: ['online_text_entry', 'online_upload', 'online_url', 'student_annotation'],
     message: '<p>Hello <b>class</b></p>', body: '<p>Body</p>', description: '<p>Do the <a href="/courses/1/files/7">reading</a>.</p>',
     syllabus_body: '<p>Office hours: Mon 2-3pm, room 101.</p>', comment: 'Nice work',
     plannable_type: 'assignment', plannable_id: id, plannable: { title: `Item ${id}`, due_at: soon(26), points_possible: 10 },

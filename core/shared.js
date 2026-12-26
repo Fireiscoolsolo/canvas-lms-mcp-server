@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { addDays } from './format.js';
 import { CanvasError, fetchWithRetry, hostOf, refuseBlocked } from './canvas-client.js';
 
 const TRANSFER_TIMEOUT_MS = 10 * 60000;
@@ -109,7 +110,7 @@ export const FIELDS = {
   COURSE_FIELDS: ['id', 'name', 'course_code', 'workflow_state', 'start_at', 'end_at', 'term', 'enrollments', 'total_students', 'time_zone', 'public_description'],
   ASSIGN_FIELDS: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'points_possible', 'grading_type', 'submission_types', 'html_url', 'has_submitted_submissions', 'published', 'assignment_group_id', 'omit_from_final_grade', 'allowed_attempts', 'submission', 'score_statistics', 'is_quiz_assignment'],
   SUB_FIELDS: ['id', 'assignment_id', 'user_id', 'submitted_at', 'score', 'grade', 'entered_score', 'entered_grade', 'workflow_state', 'late', 'missing', 'excused', 'attempt', 'seconds_late', 'points_deducted', 'grade_matches_current_submission', 'submission_type', 'preview_url', 'html_url', 'attachments', 'rubric_assessment'],
-  TOPIC_FIELDS: ['id', 'title', 'posted_at', 'last_reply_at', 'discussion_type', 'locked', 'pinned', 'require_initial_post', 'user_can_see_posts', 'discussion_subentry_count', 'read_state', 'unread_count', 'subscribed', 'html_url', 'assignment_id', 'is_announcement'],
+  TOPIC_FIELDS: ['id', 'title', 'posted_at', 'last_reply_at', 'discussion_type', 'locked', 'pinned', 'require_initial_post', 'user_can_see_posts', 'discussion_subentry_count', 'read_state', 'unread_count', 'subscribed', 'html_url', 'assignment_id', 'due_at', 'points_possible', 'is_announcement'],
   FILE_FIELDS: ['id', 'display_name', 'filename', 'content-type', 'size', 'url', 'created_at', 'updated_at', 'folder_id', 'locked_for_user', 'mime_class'],
   // Activity stream items about a submission carry the whole assignment, course and user, which made one page of the
   // stream about 200,000 characters on a real Canvas. These are the parts that say what happened.
@@ -264,7 +265,7 @@ export function createShared({ canvas, cfg, dates, fileLink = localFileLink, fet
     // Nothing is submitted until the file is attached to a submission, so steps 1 and 2 are safe to repeat.
     let slot;
     try {
-      slot = await canvas.post(endpoint, { name, size: stat.size, content_type: 'application/octet-stream', on_duplicate: 'rename', ...extra }, undefined, { repeatable: true });
+      slot = await canvas.post(endpoint, { name, size: stat.size, on_duplicate: 'rename', ...extra }, undefined, { repeatable: true });
     } catch (e) { throw failedAt(1, 'slot request', hostOf(cfg.base), e); }
     if (!slot?.upload_url) throw new CanvasError('Canvas did not return an upload URL. The assignment may not accept file uploads.');
 
@@ -293,22 +294,146 @@ export function createShared({ canvas, cfg, dates, fileLink = localFileLink, fet
     return confirmed;
   }
 
-  async function assignmentPreview(a) {
+  const HAND_IN = {
+    online_text_entry: 'text', online_url: 'a website link', online_upload: 'a file', student_annotation: 'an annotated document',
+    media_recording: 'audio or video', online_quiz: 'a quiz', discussion_topic: 'a discussion post', external_tool: 'work through another website', on_paper: 'paper', none: 'nothing online',
+  };
+
+  /**
+   * What a person should see before work is handed in. Throws when Canvas would refuse it, or would take it without it
+   * counting: Canvas checks file types only on its own page, so a wrong file would go through and look fine.
+   */
+  async function assignmentPreview(a, { type, files = [] } = {}) {
     const asg = await canvas.get(`/courses/${a.course_id}/assignments/${a.assignment_id}`, { include: ['submission'] });
+    const course = await canvas.get(`/courses/${a.course_id}`, null, { ttl: 600000 }).catch(() => null);
+    const sub = asg.submission || {};
+    const late = Boolean(asg.due_at) && new Date() > new Date(asg.due_at);
+    const limit = asg.allowed_attempts > 0 ? asg.allowed_attempts + (sub.extra_attempts || 0) : null;
+    const used = sub.attempt || 0;
+    if (type) {
+      const stop = (why) => new CanvasError(`"${asg.name}" ${why} Nothing was handed in.`, { code: 'BLOCKED' });
+      const closed = asg.locked_for_user ?? Boolean(asg.lock_at && Date.parse(asg.lock_at) < Date.now());
+      if (closed && asg.unlock_at && Date.parse(asg.unlock_at) > Date.now()) throw stop(`opens ${dates.friendly(asg.unlock_at)}.`);
+      if (closed) throw stop(`is closed${asg.lock_at && Date.parse(asg.lock_at) < Date.now() ? `: it closed ${dates.friendly(asg.lock_at)}` : ''}. Ask your teacher whether they can reopen it.`);
+      const types = asg.submission_types || [];
+      if (types.length && !types.includes(type)) throw stop(`doesn't take ${HAND_IN[type]}. It takes ${types.map((t) => HAND_IN[t] || t).join(' or ')}.`);
+      const allowed = (asg.allowed_extensions || []).map((x) => String(x).replace(/^\./, '').toLowerCase());
+      const wrong = type === 'online_upload' && allowed.length ? files.filter((f) => !allowed.includes(path.extname(f).slice(1).toLowerCase())) : [];
+      if (wrong.length) throw stop(`only takes ${allowed.join(', ')} files, and ${wrong.map((f) => path.basename(f)).join(', ')} isn't one.`);
+      if (limit && used >= limit) throw stop(`has no attempts left (${used} of ${limit} used).`);
+    }
+    const watch = [
+      late && `This is late: it was due ${dates.friendly(asg.due_at)}.`,
+      type && asg.group_category_id && !asg.grade_group_students_individually && 'This hands it in for your whole group.',
+      type && sub.submitted_at && `This replaces what you handed in ${dates.friendly(sub.submitted_at)} as your latest attempt.`,
+      type && limit && used === limit - 1 && 'This is your last attempt.',
+    ].filter(Boolean);
     return {
-      course_id: a.course_id, assignment: asg.name, assignment_id: asg.id,
+      watch_out: watch.length ? watch : undefined,
+      course: course?.name, course_id: a.course_id, assignment: asg.name, assignment_id: asg.id,
       due_at: asg.due_at, due_local: dates.localize(asg.due_at), due_in: dates.relativeDue(asg.due_at),
       points_possible: asg.points_possible,
-      accepted_submission_types: asg.submission_types,
-      allowed_attempts: asg.allowed_attempts,
-      attempts_used: asg.submission?.attempt || 0,
-      already_submitted_at: asg.submission?.submitted_at || null,
-      will_be_late: asg.due_at ? new Date() > new Date(asg.due_at) : false,
+      attempts: limit ? `${used} of ${limit} used` : `${used} used, no limit`,
+      attempts_used: used,
+      already_submitted_at: sub.submitted_at || null,
+      will_be_late: late,
+    };
+  }
+
+  /** What Canvas has after handing in, read back from Canvas itself: something a student can show a teacher. */
+  async function receipt(a, sent) {
+    const s = await canvas.get(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, { include: ['submission_comments'] }, { ttl: 0 }).catch(() => null);
+    const plain = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+    const got = s || sent || {};
+    return {
+      receipt: {
+        handed_in: dates.localize(got.submitted_at), submitted_at: got.submitted_at, attempt: got.attempt, late: got.late,
+        files: (got.attachments || []).map((f) => ({ name: f.display_name || f.filename, bytes: f.size })), url: got.url || undefined,
+        note_to_teacher_arrived: a.comment && s ? (s.submission_comments || []).some((c) => plain(c.comment) === plain(a.comment)) : undefined,
+      },
+      checked: s ? 'Read back from Canvas after handing in.' : "Canvas took it, but reading it back failed. Check get_my_submission before handing in again.",
     };
   }
 
   async function activeCourses(max = 40) {
-    return canvas.paginate('/courses', { enrollment_state: 'active', include: ['term'] }, { max, ttl: 300000 });
+    return canvas.paginate('/courses', { enrollment_state: 'active', include: ['term', 'total_scores'] }, { max, ttl: 300000 });
+  }
+
+  const me = () => canvas.get('/users/self', null, { ttl: 3600000 });
+
+  /**
+   * For answers put together from several requests. read() runs one part: if Canvas refuses only that part, the answer
+   * says so in could_not_check and goes on with `instead`. A problem that hits every part, such as a rejected token or
+   * no connection, is thrown, because "nothing due" would be a wrong answer.
+   */
+  function parts() {
+    const failed = new Set();
+    return {
+      async read(what, run, instead = null) {
+        try { return await run(); } catch (e) {
+          if (!e.status || e.code === 'TOKEN') throw e;
+          failed.add(what);
+          return instead;
+        }
+      },
+      list: () => (failed.size ? [...failed] : undefined),
+    };
+  }
+
+  /** One To Do item in the same words for every tool. `open` means the student still has something to do. */
+  function plannerItem(i) {
+    const p = i.plannable || {};
+    const s = i.submissions || {};
+    const url = i.html_url && (/^https?:/i.test(i.html_url) ? i.html_url : `${cfg.base}${i.html_url}`);
+    return {
+      type: i.plannable_type, id: i.plannable_id, title: String(p.title || p.name || '(untitled)'),
+      course: i.context_name, course_id: i.course_id === undefined || i.course_id === null ? undefined : String(i.course_id),
+      due_at: p.due_at || p.todo_date || undefined, points: p.points_possible ?? undefined, url: url || undefined,
+      redo: Boolean(s.redo_request),
+      open: Boolean(s.redo_request) || !(s.submitted || s.excused || s.graded || i.planner_override?.marked_complete),
+      raw: i,
+    };
+  }
+
+  /**
+   * Work with a due date from now (or from the start of today) to the end of the day `days` from today, soonest first.
+   * Canvas's own "incomplete" filter keeps excused and graded work, so `open` is checked here.
+   */
+  async function dueWork({ days, all = false, wholeToday = false, course_id: courseId, max = 300, ttl = 30000 }) {
+    const today = dates.dayKey(Date.now());
+    const items = await canvas.paginate('/planner/items', {
+      ...dates.dayRange(today, addDays(today, days)), filter: all ? undefined : 'incomplete_items',
+      context_codes: courseId ? [`course_${courseId}`] : undefined,
+    }, { max, ttl });
+    const names = new Map((await activeCourses().catch(() => [])).map((c) => [String(c.id), c.name]));
+    return items.map(plannerItem).map((i) => ({ ...i, course: names.get(i.course_id) || i.course }))
+      .filter((i) => i.due_at && (all || i.open) && (wholeToday || Date.parse(i.due_at) >= Date.now()))
+      .sort((x, y) => Date.parse(x.due_at) - Date.parse(y.due_at));
+  }
+
+  /** Calendar events from your own calendar and your courses. Canvas reads at most 10 calendars a request. */
+  async function calendarEvents({ from, to, type = 'event', courseIds, max = 500, ttl = 60000 }) {
+    const ids = courseIds?.length ? courseIds : (await activeCourses()).map((c) => c.id);
+    const codes = [...(courseIds?.length ? [] : [`user_${(await me()).id}`]), ...ids.map((id) => `course_${id}`)];
+    const found = new Map();
+    for (let i = 0; i < codes.length; i += 10) {
+      for (const e of await canvas.paginate('/calendar_events', { type, ...dates.dayRange(from, to), context_codes: codes.slice(i, i + 10) }, { max, ttl })) found.set(String(e.id), e);
+    }
+    return [...found.values()].sort((x, y) => Date.parse(x.start_at || 0) - Date.parse(y.start_at || 0));
+  }
+
+  /** Announcements of several courses. Canvas refuses all of them if one course is closed, so then each is asked alone. */
+  async function announcements(courses, { from, to, max = 60, ttl } = {}) {
+    if (!courses.length) return { rows: [], refused: [] };
+    const ask = (some) => canvas.paginate('/announcements', { context_codes: some.map((c) => `course_${c.id}`), ...dates.dayRange(from, to), active_only: true }, { max, ttl });
+    try { return { rows: await ask(courses), refused: [] }; } catch (e) {
+      if (![401, 403].includes(e.status) || e.code === 'TOKEN' || courses.length < 2) throw e;
+    }
+    const rows = [], refused = [];
+    for (const c of courses) {
+      try { rows.push(...await ask([c])); } catch (e) { if (!e.status || e.code === 'TOKEN') throw e; refused.push(c.name || `course ${c.id}`); }
+    }
+    return { rows: rows.sort((x, y) => Date.parse(y.posted_at || 0) - Date.parse(x.posted_at || 0)).slice(0, max), refused };
   }
 
   /**
@@ -351,5 +476,5 @@ export function createShared({ canvas, cfg, dates, fileLink = localFileLink, fet
   /** A link to a folder of saved files, where the app can open folders (same computer only); otherwise null. */
   const folderLink = (dir, name) => (fileLink.folders ? { type: 'resource_link', uri: pathToFileURL(dir).href, name, description: 'Folder on this computer' } : null);
 
-  return { uploadFile, filePreview, assignmentPreview, activeCourses, fetchFile, readFile, saveDownload, downloadFolder, folderLink };
+  return { uploadFile, filePreview, assignmentPreview, receipt, activeCourses, me, parts, plannerItem, dueWork, calendarEvents, announcements, fetchFile, readFile, saveDownload, downloadFolder, folderLink };
 }

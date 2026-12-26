@@ -2,13 +2,11 @@
 // assignments. Resources add no tools. Text other people wrote is fenced, like tool output.
 import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 
-const DAY = 86400000;
-
 /**
- * deps: canvas (the Canvas client), html2text, fence, and ready() which is false while the token or address
+ * deps: canvas (the Canvas client), html2text, fence, dueWork, friendly, and ready() which is false while the token or address
  * is missing, so listing returns nothing instead of an error.
  */
-export function registerResources(server, { canvas, html2text, fence, ready }) {
+export function registerResources(server, { canvas, html2text, fence, ready, dueWork, friendly }) {
   const activeCourses = () => canvas.paginate('/courses', { enrollment_state: 'active' }, { max: 60, ttl: 60000 });
 
   server.registerResource(
@@ -37,18 +35,14 @@ export function registerResources(server, { canvas, html2text, fence, ready }) {
     new ResourceTemplate('canvas://courses/{course_id}/assignments/{assignment_id}', {
       list: async () => {
         if (!ready()) return { resources: [] };
-        const start = new Date();
-        const items = await canvas.paginate('/planner/items', {
-          start_date: start.toISOString(),
-          end_date: new Date(start.getTime() + 14 * DAY).toISOString(),
-        }, { max: 100, ttl: 60000 }).catch(() => []);
+        const items = await dueWork({ days: 14, all: true, ttl: 60000 }).catch(() => []);
         return {
           resources: items
-            .filter((i) => i.plannable_type === 'assignment' && i.course_id)
+            .filter((i) => i.type === 'assignment' && i.course_id)
             .map((i) => ({
-              uri: `canvas://courses/${i.course_id}/assignments/${i.plannable_id}`,
-              name: `${i.context_name ? `${i.context_name}: ` : ''}${i.plannable?.title || 'Assignment'}`,
-              description: i.plannable?.due_at ? `Due ${new Date(i.plannable.due_at).toLocaleString()}` : undefined,
+              uri: `canvas://courses/${i.course_id}/assignments/${i.id}`,
+              name: `${i.course ? `${i.course}: ` : ''}${i.title}`,
+              description: `Due ${friendly(i.due_at)}`,
               mimeType: 'text/plain',
             })),
         };
@@ -58,11 +52,11 @@ export function registerResources(server, { canvas, html2text, fence, ready }) {
     async (uri, { course_id: courseId, assignment_id: assignmentId }) => {
       const a = await canvas.get(`/courses/${courseId}/assignments/${assignmentId}`, { include: ['submission'] });
       const s = a.submission || {};
-      const status = s.workflow_state === 'graded' ? `graded: ${s.score ?? ''}${a.points_possible ? `/${a.points_possible}` : ''}`
+      const status = s.excused ? 'excused' : s.workflow_state === 'graded' && s.score == null && !s.grade ? "graded, but your teacher hasn't released the grade yet" : s.workflow_state === 'graded' ? `graded: ${s.score ?? ''}${a.points_possible ? `/${a.points_possible}` : ''}`
         : s.submitted_at ? 'submitted, not graded yet' : s.missing ? 'missing' : 'not submitted';
       const lines = [
         `Assignment: ${a.name}`,
-        `Due: ${a.due_at ? new Date(a.due_at).toLocaleString() : 'no due date'}`,
+        `Due: ${friendly(a.due_at) || 'no due date'}`,
         `Points: ${a.points_possible ?? 'not set'}`,
         `Submit as: ${(a.submission_types || []).join(', ') || 'not set'}`,
         `Your status: ${status}`,

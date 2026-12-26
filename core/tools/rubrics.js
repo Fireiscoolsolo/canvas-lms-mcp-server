@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, assertClean, iso, daysFromNow, ID, COURSE } = ctx;
+  const { tool, get, canvas, ok, omitEmpty, assertClean, localize, dayRange, addDays, dayKey, fence, html2text, CanvasError, ID, COURSE } = ctx;
 
   const L = 'rubrics';
 
@@ -15,32 +15,52 @@ export default function register(ctx) {
     description: 'Peer reviews assigned to YOU that still need completing. Checks both the direct assignment endpoint and the Planner feed, because the direct endpoint alone misses items.',
     schema: { course_id: z.string().optional().describe('Omit to check all active courses') },
     handler: async (a) => {
+      // The planner is the only list of reviews a student owes. The assignment's own list shows a student the reviews of
+      // their own work, which others write.
+      const today = dayKey(Date.now());
+      const items = await canvas.paginate('/planner/items', { ...dayRange(addDays(today, -60), addDays(today, 120)), context_codes: a.course_id ? [`course_${a.course_id}`] : undefined }, { max: 500 });
       const out = [];
-      let ids = a.course_id ? [a.course_id] : (await canvas.paginate('/courses', { enrollment_state: 'active' }, { max: 40 })).map((c) => String(c.id));
-      for (const cid of ids) {
-        try {
-          const assignments = await canvas.paginate(`/courses/${cid}/assignments`, { include: ['submission'] }, { max: 100 });
-          for (const asg of assignments.filter((x) => x.peer_reviews)) {
-            try {
-              const prs = await canvas.get(`/courses/${cid}/assignments/${asg.id}/peer_reviews`, { include: ['submission_comments'] });
-              for (const pr of prs || []) out.push({ source: 'assignment', course_id: cid, assignment_id: asg.id, assignment: asg.name, peer_review_id: pr.id, workflow_state: pr.workflow_state, asset_id: pr.asset_id, due_at: asg.peer_reviews_assign_at || asg.due_at });
-            } catch { /* not assigned to me */ }
-          }
-        } catch { /* course inaccessible */ }
+      for (const p of items.filter((x) => x.plannable_type === 'assessment_request' && x.plannable?.workflow_state !== 'completed')) {
+        const [, assignment, student] = /assignments\/(\d+)\/submissions\/(\d+)/.exec(p.html_url || '') || [];
+        const work = student ? await canvas.get(`/courses/${p.course_id}/assignments/${assignment}/submissions/${student}`, { include: ['user'] }).catch(() => null) : null;
+        const due = p.plannable?.todo_date || p.plannable?.due_at || p.plannable_date;
+        out.push(omitEmpty({
+          course: p.context_name, course_id: p.course_id, assignment: p.plannable?.title, assignment_id: assignment,
+          student_id: student, student: work?.user?.display_name || work?.user?.name, due_at: due, due_local: localize(due), html_url: p.html_url,
+          their_text: work?.body ? fence(html2text(work.body), 'classmate\'s work') : undefined, their_link: work?.url || undefined,
+          their_files: (work?.attachments || []).map((f) => ({ file_id: f.id, name: f.display_name || f.filename })),
+          note: student ? undefined : 'This review is anonymous, so it can only be written on the Canvas page.',
+        }));
       }
-      try {
-        const planner = await canvas.paginate('/planner/items', { start_date: iso(daysFromNow(-30)), end_date: iso(daysFromNow(60)) }, { max: 200 });
-        for (const p of planner.filter((x) => x.plannable_type === 'assessment_request' || x.plannable_type === 'peer_review_sub_assignment')) {
-          out.push({ source: 'planner', course_id: p.course_id, title: p.plannable?.title, due_at: p.plannable?.todo_date || p.plannable?.due_at, html_url: p.html_url, plannable_id: p.plannable_id });
-        }
-      } catch { /* planner unavailable */ }
-      return ok({ count: out.length, peer_reviews: out, note: out.length ? null : 'Nothing found. Peer reviews are only visible once the instructor has assigned them.' });
+      return ok({ count: out.length, peer_reviews: out, note: out.length ? null : 'You owe no peer reviews right now. They only show up once the teacher has assigned them.' });
     },
   });
 
   get({ name: 'get_peer_review_assignment', group: L, comments: true, description: 'Peer review records on a specific assignment.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/peer_reviews`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['user', 'submission_comments'] }) });
-  const submitPeer = async (a) => { assertClean(a.comment, 'peer review comment'); const body = { comment: { text_comment: a.comment } }; if (a.rubric_assessment) body.rubric_assessment = a.rubric_assessment; return ok(await canvas.put(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/${a.student_id}`, body), 'Peer review submitted.'); };
-  submitPeer.preview = async (a) => ({ action: 'SUBMIT a peer review of another student', course_id: a.course_id, assignment_id: a.assignment_id, reviewing_student_id: a.student_id, comment: a.comment, rubric_assessment: a.rubric_assessment || null, warning: 'The student you are reviewing will see this.' });
+  /**
+   * Where the rubric scores of a peer review go. Canvas takes scores sent along with the comment from teachers only.
+   * Throws before anything is sent when a student can't see that place, so a review never goes out by half.
+   */
+  async function rubricPlace(a) {
+    if (!a.rubric_assessment) return null;
+    const asg = await canvas.get(`/courses/${a.course_id}/assignments/${a.assignment_id}`, { include: ['submission'] });
+    const rubric = asg.rubric_settings?.id ? await canvas.get(`/courses/${a.course_id}/rubrics/${asg.rubric_settings.id}`, { include: ['associations'] }).catch(() => null) : null;
+    const link = (rubric?.associations || []).find((x) => x.association_type === 'Assignment' && String(x.association_id) === String(a.assignment_id));
+    if (!link) throw new CanvasError('Your school\'s Canvas doesn\'t let this fill in the rubric, so nothing was sent. Fill in the scores on the Canvas page, or leave rubric_assessment out to send only the comment.', { code: 'BLOCKED' });
+    return `/courses/${a.course_id}/rubric_associations/${link.id}/rubric_assessments`;
+  }
+  const submitPeer = async (a) => {
+    assertClean(a.comment, 'peer review comment');
+    const place = await rubricPlace(a);
+    if (place) await canvas.post(place, { rubric_assessment: { user_id: a.student_id, assessment_type: 'peer_review', ...Object.fromEntries(Object.entries(a.rubric_assessment).map(([k, v]) => [`criterion_${k.replace(/^criterion_/, '')}`, v])) } });
+    return ok(await canvas.put(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/${a.student_id}`, { comment: { text_comment: a.comment } }), 'Peer review submitted.');
+  };
+  submitPeer.preview = async (a) => {
+    await rubricPlace(a);
+    const at = `/courses/${a.course_id}/assignments/${a.assignment_id}`;
+    const [asg, work] = [await canvas.get(at, { include: ['submission'] }), await canvas.get(`${at}/submissions/${a.student_id}`, { include: ['user'] })];
+    return omitEmpty({ action: 'SEND a peer review to a classmate', student: work.user?.display_name || work.user?.name || `student ${a.student_id} (Canvas doesn't show the name)`, assignment: asg.name, comment: a.comment, rubric_scores: a.rubric_assessment, warning: 'The student you are reviewing will see this.' });
+  };
   tool({ name: 'submit_peer_review', group: L, write: true, confirm: true, description: 'Submit a peer review of a classmate: a comment and optionally a rubric assessment.', schema: { course_id: COURSE, assignment_id: ID, student_id: ID.describe('The student whose work you are reviewing'), comment: z.string(), rubric_assessment: z.record(z.string(), z.any()).optional() }, handler: submitPeer });
 
   get({ name: 'list_outcomes', group: L, description: 'Learning outcomes linked to a course.', path: (a) => `/courses/${a.course_id}/outcome_group_links`, schema: { course_id: COURSE }, params: () => ({ outcome_style: 'full' }), paginate: true });

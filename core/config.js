@@ -74,6 +74,16 @@ function readLimits(env) {
   };
 }
 
+/** The time zone for dates. A name the system doesn't know ("Eastern Time") would silently show every time in UTC. */
+function readTimeZone(env) {
+  const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const wanted = String(env.CANVAS_TIMEZONE || '').trim();
+  if (!wanted) return { tz: own };
+  try { new Intl.DateTimeFormat('en-US', { timeZone: wanted }); return { tz: wanted }; } catch {
+    return { tz: own, tzProblem: `CANVAS_TIMEZONE is "${wanted}", which isn't a time zone name, so this computer's zone (${own}) is used. Use a name like America/New_York.` };
+  }
+}
+
 export function readConfig(env = process.env, { defaultDownloadDir, readStore } = {}) {
   const base = normalizeBase(env.CANVAS_BASE_URL);
   const downloads = env.CANVAS_DOWNLOAD_DIR || defaultDownloadDir;
@@ -86,8 +96,8 @@ export function readConfig(env = process.env, { defaultDownloadDir, readStore } 
     ...readLimits(env),
     tools: list(env.CANVAS_TOOLS),
     disabled: list(env.CANVAS_DISABLE_TOOLS) || new Set(),
-    cacheTtl: Number(env.CANVAS_CACHE_TTL || 60) * 1000,
-    tz: env.CANVAS_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    cacheTtl: (Number.isFinite(parseFloat(env.CANVAS_CACHE_TTL)) ? Math.max(0, parseFloat(env.CANVAS_CACHE_TTL)) : 60) * 1000, // "60s" means 60
+    ...readTimeZone(env),
     downloadDir: downloads ? path.resolve(downloads) : downloads,
     maxChars: Math.max(5000, Number(env.CANVAS_MAX_RESPONSE_CHARS) || 100000),
     ipFamily: ipFamilyFrom(env),

@@ -100,7 +100,13 @@ export default function register(ctx) {
   get({ name: 'get_module_item', group: J, description: 'One module item.', path: (a) => `/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}`, schema: { course_id: COURSE, module_id: ID, item_id: ID }, params: () => ({ include: ['content_details'] }) });
   tool({ name: 'mark_module_item_done', group: J, write: true, description: 'Mark a module item as done, satisfying a must_mark_done completion requirement.', schema: { course_id: COURSE, module_id: ID, item_id: ID }, handler: async (a) => ok(await canvas.put(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}/done`), 'Marked done.') });
   tool({ name: 'mark_module_item_read', group: J, write: true, description: 'Mark a module item as viewed, satisfying a must_view completion requirement.', schema: { course_id: COURSE, module_id: ID, item_id: ID }, handler: async (a) => ok(await canvas.post(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}/mark_read`), 'Marked read.') });
-  tool({ name: 'select_mastery_path', group: J, write: true, confirm: true, description: 'Choose a mastery path branch on a module item, where conditional release is enabled.', schema: { course_id: COURSE, module_id: ID, item_id: ID, assignment_set_id: ID }, handler: async (a) => ok(await canvas.post(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}/select_mastery_path`, { assignment_set_id: a.assignment_set_id })) });
+  tool({ name: 'select_mastery_path', group: J, write: true, confirm: true,
+    preview: async (a) => {
+      const item = await canvas.get(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}`, { include: ['mastery_paths'] });
+      const set = (item.mastery_paths?.assignment_sets || []).find((x) => String(x.id) === String(a.assignment_set_id));
+      return omitEmpty({ action: 'CHOOSE this path in the module', module_item: item.title, path_leads_to: (set?.assignments || []).map((x) => x.model?.title || x.model?.name || `assignment ${x.assignment_id}`), assignment_set_id: a.assignment_set_id, warning: 'You may not be able to change this later.' });
+    },
+    description: 'Choose a mastery path branch on a module item, where conditional release is enabled.', schema: { course_id: COURSE, module_id: ID, item_id: ID, assignment_set_id: ID }, handler: async (a) => ok(await canvas.post(`/courses/${a.course_id}/modules/${a.module_id}/items/${a.item_id}/select_mastery_path`, { assignment_set_id: a.assignment_set_id })) });
   // What a module item needs before Canvas counts it as done, in plain words.
   const TO_FINISH = {
     must_view: () => 'Open it',

@@ -8,8 +8,8 @@ import { z } from 'zod';
 import { readConfig } from './config.js';
 import { CanvasClient, CanvasError, sleep } from './canvas-client.js';
 import { applyNetworkSettings } from './network.js';
-import { html2text, fence, applyFence, fenceComments, fenceProse, hasFenceMarkers, redact } from './text.js';
-import { ok, fail, pick, omitEmpty, iso, daysFromNow, makeDates, addLocalDates } from './format.js';
+import { html2text, textToHtml, fence, applyFence, fenceComments, fenceProse, hasFenceMarkers, redact } from './text.js';
+import { ok, fail, pick, omitEmpty, iso, daysFromNow, addDays, makeDates, addLocalDates } from './format.js';
 import { createRegistry } from './registry.js';
 import { createShared, FIELDS, localFileLink } from './shared.js';
 import { createStateStore } from './state.js';
@@ -111,8 +111,8 @@ export function createCanvasServer({
     ...reg, ...shared, ...FIELDS,
     canvas, cfg, state, tokenWatch, changeLog, z, CanvasError,
     ok, fail, pick, omitEmpty, iso, daysFromNow, sleep, addLocalDates,
-    fence, html2text, applyFence, fenceComments, fenceProse, assertClean,
-    localize: dates.localize, friendly: dates.friendly, relativeDue: dates.relativeDue, dayKey: dates.dayKey, dayLabel: dates.dayLabel,
+    fence, html2text, textToHtml, applyFence, fenceComments, fenceProse, assertClean,
+    localize: dates.localize, friendly: dates.friendly, relativeDue: dates.relativeDue, dayKey: dates.dayKey, dayLabel: dates.dayLabel, dayRange: dates.dayRange, addDays,
     TOKEN: cfg.token, BASE: cfg.base, API: cfg.api, ALLOW_WRITES: cfg.allowWrites, PROFILE: cfg.profile, TZ: cfg.tz,
     CACHE_TTL: cfg.cacheTtl, DOWNLOAD_DIR: cfg.downloadDir, SERVER_NAME, SERVER_VERSION: version,
     elicitation,
@@ -128,7 +128,7 @@ export function createCanvasServer({
     listCourseNames: async () => (ready() ? (await canvas.paginate('/courses', { enrollment_state: 'active' }, { max: 60, ttl: 60000 })).map((c) => c.name) : []),
     isOn: (name) => on.has(name),
   });
-  registerResources(recorder, { canvas, html2text, fence, ready });
+  registerResources(recorder, { canvas, html2text, fence, ready, dueWork: shared.dueWork, friendly: dates.friendly });
 
   instructions = instructionsFor(cfg, reg.registry.length);
   server = newServer();
@@ -137,6 +137,7 @@ export function createCanvasServer({
   function start() {
     if (cfg.settingsProblem) safeLog(`WARNING: ${cfg.settingsProblem}`);
     if (cfg.baseNote) safeLog(`note: ${cfg.baseNote}`);
+    if (cfg.tzProblem) safeLog(`WARNING: ${cfg.tzProblem}`);
     if (changeSetting.problem) safeLog(`WARNING: ${changeSetting.problem}`);
     if (reg.unknownNames().length) safeLog(`WARNING: CANVAS_TOOLS or CANVAS_DISABLE_TOOLS names something that doesn't exist, so it did nothing: ${reg.unknownNames().join(', ')}`);
     if (cfg.tokenError) safeLog(`WARNING: ${cfg.tokenError}`);
