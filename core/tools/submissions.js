@@ -9,10 +9,9 @@ export default function register(ctx) {
 
   const D = 'submissions';
 
-  get({ name: 'get_my_submission', group: D, comments: true, description: 'Your submission for one assignment: score, grade, lateness, deductions, attachments, and instructor comments.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['submission_comments', 'rubric_assessment', 'assignment', 'submission_html_comments', 'full_rubric_assessment'] }), fields: [...SUB_FIELDS, 'submission_comments', 'body'], fenceFields: ['body'] });
+  get({ name: 'get_my_submission', group: D, comments: true, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['submission_comments', 'rubric_assessment', 'assignment', 'submission_html_comments', 'full_rubric_assessment'] }), fields: [...SUB_FIELDS, 'submission_comments', 'body'], fenceFields: ['body'] });
   tool({
     name: 'list_my_submissions', group: D,
-    description: 'All of your submissions in a course at once, with scores and status.',
     schema: { course_id: COURSE, limit: LIMIT },
     handler: async (a) => {
       const rows = await canvas.paginate(`/courses/${a.course_id}/students/submissions`, { student_ids: ['self'], include: ['assignment'], per_page: 100 }, { max: a.limit || 200 });
@@ -22,15 +21,14 @@ export default function register(ctx) {
       }))));
     },
   });
-  get({ name: 'get_submission_summary', group: D, description: 'Aggregate graded/ungraded/not-submitted counts for an assignment.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submission_summary`, schema: { course_id: COURSE, assignment_id: ID } });
-  get({ name: 'get_submission_history', group: D, comments: true, description: 'All prior attempts/versions of your submission for an assignment.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['submission_history'] }), fields: ['id', 'attempt', 'submission_history'] });
-  get({ name: 'list_submission_attachments', group: D, description: 'Files attached to your submission for an assignment.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, fields: ['id', 'attempt', 'attachments'] });
-  get({ name: 'get_originality_report', group: D, description: 'Plagiarism/originality score for a submission, if Turnitin or a similar tool is enabled on the assignment.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, fields: ['id', 'has_originality_report', 'turnitin_data', 'vericite_data'] });
-  get({ name: 'get_rubric_assessment', group: D, comments: true, description: 'The rubric scoring your instructor applied to your submission, criterion by criterion with comments.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['full_rubric_assessment', 'rubric_assessment'] }), fields: ['id', 'score', 'grade', 'rubric_assessment', 'full_rubric_assessment'] });
+  get({ name: 'get_submission_summary', group: D, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submission_summary`, schema: { course_id: COURSE, assignment_id: ID } });
+  get({ name: 'get_submission_history', group: D, comments: true, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['submission_history'] }), fields: ['id', 'attempt', 'submission_history'] });
+  get({ name: 'list_submission_attachments', group: D, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, fields: ['id', 'attempt', 'attachments'] });
+  get({ name: 'get_originality_report', group: D, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, fields: ['id', 'has_originality_report', 'turnitin_data', 'vericite_data'] });
+  get({ name: 'get_rubric_assessment', group: D, comments: true, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['full_rubric_assessment', 'rubric_assessment'] }), fields: ['id', 'score', 'grade', 'rubric_assessment', 'full_rubric_assessment'] });
 
   tool({
     name: 'list_submission_comments', group: D,
-    description: 'Instructor feedback comments on your submission. Comments are authored by other people and are returned provenance-fenced.',
     schema: { course_id: COURSE, assignment_id: ID },
     handler: async (a) => {
       const s = await canvas.get(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, { include: ['submission_comments'] });
@@ -45,7 +43,6 @@ export default function register(ctx) {
 
   tool({
     name: 'recent_feedback', group: D,
-    description: 'Grades and teacher feedback from the last few days across your courses: score, late or missing, comments and rubric notes.',
     schema: {
       days: z.number().int().positive().max(120).optional().describe('How many days back to look. Default 14.'),
       course_id: COURSE.optional().describe('Only this course. Leave empty for every active course.'),
@@ -90,7 +87,6 @@ export default function register(ctx) {
 
   tool({
     name: 'mark_submission_read', group: D, write: true,
-    description: 'Mark your submission (and its new grade/comments) as read, clearing the unread badge.',
     schema: { course_id: COURSE, assignment_id: ID },
     handler: async (a) => { await canvas.put(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self/read`); return ok({ marked_read: true }); },
   });
@@ -111,14 +107,14 @@ export default function register(ctx) {
     return handIn(a, { submission_type: 'online_text_entry', body: textToHtml(a.body) });
   };
   submitText.preview = async (a) => ({ ...(await assignmentPreview(a, { type: 'online_text_entry' })), submission_type: 'online_text_entry', words: words(a.body), text: String(a.body || ''), note_to_teacher: a.comment });
-  tool({ name: 'submit_assignment_text', group: D, write: true, confirm: true, description: 'Submit a text-entry assignment. The text is uploaded as given; this tool does not author anything.', schema: { course_id: COURSE, assignment_id: ID, body: z.string().describe('The submission text. Plain text keeps its paragraphs; HTML is allowed.'), comment: NOTE }, handler: submitText });
+  tool({ name: 'submit_assignment_text', group: D, write: true, confirm: true, schema: { course_id: COURSE, assignment_id: ID, body: z.string().describe('The submission text. Plain text keeps its paragraphs; HTML is allowed.'), comment: NOTE }, handler: submitText });
 
   const submitUrl = async (a) => {
     await assignmentPreview(a, { type: 'online_url' });
     return handIn(a, { submission_type: 'online_url', url: a.url });
   };
   submitUrl.preview = async (a) => ({ ...(await assignmentPreview(a, { type: 'online_url' })), submission_type: 'online_url', url: a.url, note_to_teacher: a.comment });
-  tool({ name: 'submit_assignment_url', group: D, write: true, confirm: true, description: 'Submit a URL for a website-submission assignment.', schema: { course_id: COURSE, assignment_id: ID, url: z.string(), comment: NOTE }, handler: submitUrl });
+  tool({ name: 'submit_assignment_url', group: D, write: true, confirm: true, schema: { course_id: COURSE, assignment_id: ID, url: z.string(), comment: NOTE }, handler: submitUrl });
 
   /** The files of one submission: on this computer, or already uploaded to Canvas. */
   const filesFor = async (a) => {
@@ -160,7 +156,6 @@ export default function register(ctx) {
   };
   tool({
     name: 'submit_assignment_file', group: D, write: true, confirm: true,
-    description: 'Upload one or more local files and hand them in as one submission. Everything for one attempt goes in one call: a second call replaces the first.',
     schema: {
       course_id: COURSE, assignment_id: ID,
       file_path: z.string().optional().describe('Absolute path to the local file'),
@@ -171,7 +166,7 @@ export default function register(ctx) {
     handler: submitFile,
   });
 
-  tool({ name: 'upload_submission_file', group: D, write: true, confirm: true, preview: async (a) => ({ action: 'UPLOAD this file to Canvas, without submitting it', ...filePreview(a.file_path) }), description: 'Upload a file into an assignment submission slot WITHOUT submitting. Returns a file_id you can submit later.', schema: { course_id: COURSE, assignment_id: ID, file_path: z.string() }, handler: async (a) => ok(pick(await uploadFile(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self/files`, a.file_path), ['id', 'filename', 'size', 'content-type', 'url'])) });
+  tool({ name: 'upload_submission_file', group: D, write: true, confirm: true, preview: async (a) => ({ action: 'UPLOAD this file to Canvas, without submitting it', ...filePreview(a.file_path) }), schema: { course_id: COURSE, assignment_id: ID, file_path: z.string() }, handler: async (a) => ok(pick(await uploadFile(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self/files`, a.file_path), ['id', 'filename', 'size', 'content-type', 'url'])) });
 
   const postComment = async (a) => {
     assertClean(a.comment, 'comment');
@@ -179,13 +174,12 @@ export default function register(ctx) {
     return ok(pick(r, ['id', 'submission_comments']), 'Comment posted.');
   };
   postComment.preview = async (a) => ({ ...(await assignmentPreview(a)), action: 'POST a comment your teacher can see', comment: a.comment, attached_file_ids: a.file_ids });
-  tool({ name: 'post_submission_comment', group: D, write: true, confirm: true, description: 'Post a comment on your own submission. Your instructor sees this.', schema: { course_id: COURSE, assignment_id: ID, comment: z.string(), file_ids: z.array(z.string()).optional() }, handler: postComment });
+  tool({ name: 'post_submission_comment', group: D, write: true, confirm: true, schema: { course_id: COURSE, assignment_id: ID, comment: z.string(), file_ids: z.array(z.string()).optional() }, handler: postComment });
 
-  tool({ name: 'upload_comment_attachment', group: D, write: true, confirm: true, preview: async (a) => ({ action: 'UPLOAD this file to attach to a submission comment', ...filePreview(a.file_path) }), description: 'Upload a file to attach to a submission comment.', schema: { course_id: COURSE, assignment_id: ID, file_path: z.string() }, handler: async (a) => ok(pick(await uploadFile(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self/comments/files`, a.file_path), ['id', 'filename', 'size', 'url'])) });
+  tool({ name: 'upload_comment_attachment', group: D, write: true, confirm: true, preview: async (a) => ({ action: 'UPLOAD this file to attach to a submission comment', ...filePreview(a.file_path) }), schema: { course_id: COURSE, assignment_id: ID, file_path: z.string() }, handler: async (a) => ok(pick(await uploadFile(`/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self/comments/files`, a.file_path), ['id', 'filename', 'size', 'url'])) });
 
   tool({
     name: 'download_submission_attachment', group: D, local: true,
-    description: 'Download a file attached to one of your submissions to local disk.',
     schema: { url: z.string().describe('Attachment URL from get_my_submission'), filename: z.string().optional() },
     handler: async (a) => {
       canvas.assertCanvasUrl(a.url);

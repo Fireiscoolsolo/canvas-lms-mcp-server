@@ -33,11 +33,13 @@ const IDEMPOTENT = /^(mark_|set_|star_|unstar_|subscribe_|unsubscribe_|update_|a
 
 /** MCP tool hints. Apps use them to decide which tools can run without asking the user first. */
 export function annotationsFor({ name, write, confirm, offline, local }) {
+  const reads = !write && !local;
   return {
-    readOnlyHint: !write && !local,
+    readOnlyHint: reads,
     destructiveHint: Boolean(write && !local && (confirm || DESTRUCTIVE.test(name))),
-    idempotentHint: !write || Boolean(local) || IDEMPOTENT.test(name),
-    openWorldHint: !offline,
+    // The defaults (not idempotent, open world) aren't repeated, and a tool that only reads needs no idempotent hint.
+    ...(!reads && (local || IDEMPOTENT.test(name)) ? { idempotentHint: true } : {}),
+    ...(offline ? { openWorldHint: false } : {}),
   };
 }
 
@@ -270,6 +272,7 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
     known.add(name);
     if (group) known.add(group);
     const doc = summary ? {} : TOOL_DOCS[name] || {};
+    if (doc.description && description) throw new Error(`${name} is described twice. Keep the text in tool-docs.js.`);
     const why = whyOff(name, group, write, confirm);
     if (why) {
       skipped++;

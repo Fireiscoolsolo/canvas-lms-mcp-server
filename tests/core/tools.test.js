@@ -25,6 +25,7 @@ test('every tool runs against a fake Canvas without crashing', { timeout: 120000
       const args = sampleArgs(t.inputSchema, dir);
       if (t.name === 'export_course_archive') args.timeout_seconds = 6;
       if (t.name === 'raw_canvas_request') args.path = '/courses';
+      if (['get_full_topic_view', 'get_page_content'].includes(t.name)) args.course_id = '1'; // or a group_id
       let r;
       try {
         r = await client.callTool({ name: t.name, arguments: args });

@@ -155,6 +155,26 @@ export function calculateNeededScore(groups, targetPercent, courseId, { now = Da
   };
 }
 
+/**
+ * The course as if these scores were in. scores: { assignment name or ID: points, or a percentage like "85%" }.
+ * Returns { groups, used, unknown }; the groups passed in stay as they are.
+ */
+export function withScores(groups, scores) {
+  const left = new Set(Object.keys(scores));
+  const used = [];
+  const pretend = groups.map((g) => ({ ...g, assignments: (g.assignments || []).map((asg) => {
+    const key = Object.keys(scores).find((k) => k === String(asg.id)) ?? Object.keys(scores).find((k) => k.trim().toLowerCase() === String(asg.name).trim().toLowerCase());
+    if (key === undefined) return asg;
+    const value = String(scores[key]).trim();
+    const score = value.endsWith('%') ? (parseFloat(value) / 100) * Number(asg.points_possible || 0) : Number(value);
+    if (!Number.isFinite(score)) return asg;
+    left.delete(key);
+    used.push(`${asg.name}: ${round(score)} of ${asg.points_possible}`);
+    return { ...asg, submission: { score, workflow_state: 'graded' } };
+  }) }));
+  return { groups: pretend, used, unknown: [...left] };
+}
+
 /** Shapes Canvas's what-if response. Accepts `grades` as either an array or a single object. */
 export function formatWhatIfGrade(response, score) {
   const g = Array.isArray(response?.grades) ? response.grades[0] : response?.grades;
@@ -187,13 +207,16 @@ function keyFor(map, row) {
  * rows: [{ course_id, course, code, score (percent), grade (letter or null) }]
  * credits / what_if / extra_points: maps keyed by course ID, name or code. what_if values are a letter or a percent.
  */
-export function calculateGpa(rows, { credits, defaultCredits = 3, whatIf, extraPoints } = {}) {
+export function calculateGpa(rows, { credits, defaultCredits = 3, whatIf, extraPoints, leaveOut = [], scale, earlierGpa, earlierCredits } = {}) {
+  const points = { ...LETTER_POINTS, ...Object.fromEntries(Object.entries(scale || {}).map(([l, p]) => [l.trim().toUpperCase(), Number(p)])) };
+  const out = Object.fromEntries(leaveOut.map((k) => [k, true]));
   const counted = [];
   const excluded = [];
   const guessedCredits = [];
   const matched = new Set();
   const lookup = (map, row) => { const k = keyFor(map, row); if (k === undefined) return undefined; matched.add(k); return map[k]; };
   for (const r of rows) {
+    if (lookup(out, r)) { excluded.push({ course: r.course, reason: 'You asked to leave it out' }); continue; }
     const override = lookup(whatIf, r);
     const creditHours = lookup(credits, r);
     const extra = Number(lookup(extraPoints, r) || 0);
@@ -210,24 +233,25 @@ export function calculateGpa(rows, { credits, defaultCredits = 3, whatIf, extraP
       letter = letterFromPercent(r.score);
       source = 'estimated from the percentage';
     }
-    if (!letter || LETTER_POINTS[letter] === undefined) {
-      excluded.push({ course: r.course, reason: letter ? `"${letter}" isn't a letter grade on the 4.0 scale` : 'No grade shown yet' });
+    if (!letter || points[letter] === undefined) {
+      excluded.push({ course: r.course, reason: letter ? `"${letter}" isn't a letter grade on the ${scale ? 'scale' : '4.0 scale'}` : 'No grade shown yet' });
       continue;
     }
     if (creditHours === undefined) guessedCredits.push(r.course);
     const bonus = letter === 'F' ? 0 : extra; // extra points for an honors or AP course need a passing grade
-    counted.push({ course: r.course, score: r.score ?? null, letter, points: LETTER_POINTS[letter] + bonus, credits: Number(creditHours ?? defaultCredits), source });
+    counted.push({ course: r.course, score: r.score ?? null, letter, points: points[letter] + bonus, credits: Number(creditHours ?? defaultCredits), source });
   }
   const totalCredits = total(counted, 'credits');
   const gpa = totalCredits ? counted.reduce((s, c) => s + c.points * c.credits, 0) / totalCredits : null;
-  const notMatched = [...new Set([credits, whatIf, extraPoints].flatMap((m) => Object.keys(m || {})))].filter((k) => !matched.has(k));
+  const notMatched = [...new Set([credits, whatIf, extraPoints, out].flatMap((m) => Object.keys(m || {})))].filter((k) => !matched.has(k));
   const notes = [
     guessedCredits.length ? `${guessedCredits.length === counted.length ? 'Every course counts' : `These count`} as ${defaultCredits} credits${guessedCredits.length === counted.length ? '' : `, because no credits were given: ${guessedCredits.join(', ')}`}. Pass credits per course for an exact GPA.` : null,
     counted.some((c) => c.source.startsWith('estimated')) ? 'Letters marked "estimated" use the common 93/90/87 scale. A school with another scale gives another GPA.' : null,
   ].filter(Boolean).join(' ');
   return {
     gpa: round(gpa),
-    scale: extraPoints && Object.keys(extraPoints).length ? '4.0 scale with extra points (weighted)' : '4.0 scale (unweighted)',
+    gpa_with_earlier_terms: gpa !== null && earlierGpa !== undefined && earlierCredits ? round((gpa * totalCredits + earlierGpa * earlierCredits) / (totalCredits + earlierCredits)) : undefined,
+    scale: scale ? '4.0 scale with your school\'s points' : extraPoints && Object.keys(extraPoints).length ? '4.0 scale with extra points (weighted)' : '4.0 scale (unweighted)',
     total_credits: totalCredits,
     courses: counted,
     excluded,

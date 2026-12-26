@@ -8,24 +8,22 @@ export default function register(ctx) {
 
   get({
     name: 'list_assignments', group: C,
-    description: 'All assignments in a course with due dates, point values, and your submission status.',
     path: (a) => `/courses/${a.course_id}/assignments`,
     schema: { course_id: COURSE, bucket: z.enum(['past', 'overdue', 'undated', 'ungraded', 'unsubmitted', 'upcoming', 'future']).optional(), search_term: z.string().optional(), limit: LIMIT },
     params: (a) => ({ bucket: a.bucket, search_term: a.search_term, include: ['submission', 'score_statistics'], order_by: 'due_at' }),
     paginate: true, max: 200, fields: ASSIGN_FIELDS, map: (r) => ({ ...r, submission: r.submission ? pick(r.submission, [...SUB_FIELDS.filter((f) => !['attachments', 'rubric_assessment', 'preview_url'].includes(f)), 'redo_request']) : undefined }),
   });
-  get({ name: 'get_assignment', group: C, description: 'Full detail for one assignment including the description/prompt and rubric.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['submission', 'score_statistics', 'overrides', 'all_dates'] }), fenceFields: ['description'] });
-  get({ name: 'list_assignment_groups', group: C, description: 'Assignment groups WITH their grade weights. Required to understand how your final grade is actually computed.', path: (a) => `/courses/${a.course_id}/assignment_groups`, schema: { course_id: COURSE, include_assignments: z.boolean().optional() }, params: (a) => ({ include: a.include_assignments ? ['assignments', 'submission'] : [] }), paginate: true });
-  get({ name: 'get_assignment_group', group: C, description: 'One assignment group with its weight and drop rules.', path: (a) => `/courses/${a.course_id}/assignment_groups/${a.group_id}`, schema: { course_id: COURSE, group_id: ID }, params: () => ({ include: ['assignments'] }) });
-  get({ name: 'list_assignment_overrides', group: C, description: 'Due-date overrides on an assignment (extensions granted to sections, groups, or individuals).', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/overrides`, schema: { course_id: COURSE, assignment_id: ID }, paginate: true });
-  get({ name: 'get_my_override', group: C, description: 'The effective due/lock/unlock dates that apply to YOU for an assignment, accounting for section overrides.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['all_dates'] }), fields: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'all_dates'] });
-  get({ name: 'get_assignment_dates', group: C, description: 'Compact due/lock/unlock date list for every assignment in a course.', path: (a) => `/courses/${a.course_id}/assignments`, schema: { course_id: COURSE }, params: () => ({ include: ['all_dates'], order_by: 'due_at' }), paginate: true, fields: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'points_possible'] });
-  get({ name: 'get_score_statistics', group: C, description: 'Class mean/min/max/quartiles for an assignment. Canvas only exposes this once enough students have submitted and the instructor has not disabled it.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['score_statistics', 'submission'] }), fields: ['id', 'name', 'points_possible', 'score_statistics', 'submission'] });
-  get({ name: 'get_late_policy', group: C, description: 'The course late policy: exact percentage deducted per late interval, and the floor for missing submissions.', path: (a) => `/courses/${a.course_id}/late_policy`, schema: { course_id: COURSE } });
+  get({ name: 'get_assignment', group: C, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['submission', 'score_statistics', 'overrides', 'all_dates'] }), fenceFields: ['description'] });
+  get({ name: 'list_assignment_groups', group: C, path: (a) => `/courses/${a.course_id}/assignment_groups`, schema: { course_id: COURSE, include_assignments: z.boolean().optional() }, params: (a) => ({ include: a.include_assignments ? ['assignments', 'submission'] : [] }), paginate: true });
+  get({ name: 'get_assignment_group', group: C, path: (a) => `/courses/${a.course_id}/assignment_groups/${a.group_id}`, schema: { course_id: COURSE, group_id: ID }, params: () => ({ include: ['assignments'] }) });
+  get({ name: 'list_assignment_overrides', group: C, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/overrides`, schema: { course_id: COURSE, assignment_id: ID }, paginate: true });
+  get({ name: 'get_my_override', group: C, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['all_dates'] }), fields: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'all_dates'] });
+  get({ name: 'get_assignment_dates', group: C, path: (a) => `/courses/${a.course_id}/assignments`, schema: { course_id: COURSE }, params: () => ({ include: ['all_dates'], order_by: 'due_at' }), paginate: true, fields: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'points_possible'] });
+  get({ name: 'get_score_statistics', group: C, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['score_statistics', 'submission'] }), fields: ['id', 'name', 'points_possible', 'score_statistics', 'submission'] });
+  get({ name: 'get_late_policy', group: C, path: (a) => `/courses/${a.course_id}/late_policy`, schema: { course_id: COURSE } });
 
   tool({
     name: 'list_missing_submissions', group: C,
-    description: 'Every assignment across ALL courses that Canvas considers missing. Single cross-course call, far cheaper than looping courses.',
     schema: { limit: LIMIT },
     handler: async (a) => {
       const rows = await canvas.paginate('/users/self/missing_submissions', { include: ['planner_overrides', 'course'], filter: ['submittable'] }, { max: a.limit || 100 });
@@ -39,7 +37,6 @@ export default function register(ctx) {
 
   tool({
     name: 'list_upcoming_assignments', group: C,
-    description: 'Assignments due within the next N days across all active courses, sorted soonest-first. Uses the Planner feed, which is the same source the Canvas student dashboard uses.',
     schema: { days: z.number().int().positive().optional().describe('Default 7'), include_completed: z.boolean().optional() },
     output: {
       days: z.number(),
@@ -67,7 +64,6 @@ export default function register(ctx) {
 
   tool({
     name: 'list_overdue_assignments', group: C,
-    description: 'Assignments past their due date that you have not submitted, across all active courses, with whether each can still be handed in.',
     schema: { limit: LIMIT },
     handler: async (a) => {
       const part = parts();

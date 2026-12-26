@@ -1,6 +1,6 @@
 // Grades and analytics. Registered by core/index.js; ctx carries the shared client, helpers and config.
 import { z } from 'zod';
-import { calculateGpa, calculateGradeBreakdown, calculateNeededScore, formatWhatIfGrade, calculateScenarios, cutoffsFromStandard, gradeTrend, isWeighted, standing } from '../grade-calculators.js';
+import { calculateGpa, calculateGradeBreakdown, calculateNeededScore, formatWhatIfGrade, calculateScenarios, cutoffsFromStandard, gradeTrend, isWeighted, standing, withScores } from '../grade-calculators.js';
 
 export default function register(ctx) {
   const { tool, get, canvas, ok, omitEmpty, relativeDue, friendly, activeCourses, parts, ID, COURSE } = ctx;
@@ -12,7 +12,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_all_grades', group: E,
-    description: 'Current and final grades for every active course in one call, including unposted variants where visible.',
     output: {
       courses: z.array(z.object({
         course_id: z.string(), course: z.string(), code: z.string().optional(), term: z.string().optional(),
@@ -43,12 +42,15 @@ export default function register(ctx) {
 
   tool({
     name: 'calculate_gpa', group: E,
-    description: 'Your GPA on a 4.0 scale from your current course grades, weighted by credit hours, with optional what-if grades.',
     schema: {
       credits: z.record(z.string(), z.number().positive()).optional(),
       default_credits: z.number().positive().optional(),
       what_if: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
       extra_points: z.record(z.string(), z.number().min(0).max(2)).optional(),
+      leave_out: z.array(z.string()).optional(),
+      scale: z.record(z.string(), z.number().min(0).max(10)).optional(),
+      earlier_gpa: z.number().min(0).max(10).optional(),
+      earlier_credits: z.number().positive().optional(),
       use_final_score: z.boolean().optional(),
     },
     handler: async (a) => {
@@ -61,13 +63,12 @@ export default function register(ctx) {
           grade: a.use_final_score ? e.computed_final_grade : e.computed_current_grade,
         };
       });
-      return ok(omitEmpty(calculateGpa(rows, { credits: a.credits, defaultCredits: a.default_credits, whatIf: a.what_if, extraPoints: a.extra_points })));
+      return ok(omitEmpty(calculateGpa(rows, { credits: a.credits, defaultCredits: a.default_credits, whatIf: a.what_if, extraPoints: a.extra_points, leaveOut: a.leave_out, scale: a.scale, earlierGpa: a.earlier_gpa, earlierCredits: a.earlier_credits })));
     },
   });
 
   tool({
     name: 'get_course_grade_breakdown', group: E,
-    description: 'Full grade math for one course: every assignment group with its weight, your points earned vs possible per group, and the weighted contribution of each. This is what Canvas shows you, decomposed.',
     schema: { course_id: COURSE, grading_period_id: PERIOD },
     handler: async (a) => {
       const [groups, subs, course] = [
@@ -81,18 +82,16 @@ export default function register(ctx) {
 
   tool({
     name: 'what_if_grade', group: E, write: true,
-    description: 'Enter a hypothetical score on an assignment and get your fully recalculated course grade back, with assignment-group weighting and drop rules applied by Canvas itself. This writes a student-only what-if score to the submission; it is NOT a real grade and nobody else sees it. Reverse with reset_what_if_grades. Canvas flags this as expensive, so use it sparingly.',
     schema: { submission_id: ID.describe('Submission ID (from get_my_submission or list_my_submissions)'), score: z.number().describe('Hypothetical score to test') },
     handler: async (a) => {
       const r = await canvas.put(`/submissions/${a.submission_id}/what_if_grades`, { student_entered_score: a.score });
       return ok(formatWhatIfGrade(r, a.score));
     },
   });
-  tool({ name: 'reset_what_if_grades', group: E, write: true, description: 'Clear all what-if scores in a course and recalculate back to your real grades.', schema: { course_id: COURSE }, handler: async (a) => ok(await canvas.put(`/courses/${a.course_id}/what_if_grades/reset`), 'What-if scores cleared.') });
+  tool({ name: 'reset_what_if_grades', group: E, write: true, schema: { course_id: COURSE }, handler: async (a) => ok(await canvas.put(`/courses/${a.course_id}/what_if_grades/reset`), 'What-if scores cleared.') });
 
   tool({
     name: 'get_grading_standard', group: E,
-    description: 'The letter-grade scale a course uses: the lowest percentage that earns each letter.',
     schema: { course_id: COURSE },
     handler: async (a) => {
       const course = await canvas.get(`/courses/${a.course_id}`);
@@ -106,13 +105,12 @@ export default function register(ctx) {
       }));
     },
   });
-  get({ name: 'list_grading_periods', group: E, description: 'Grading periods for a course (used where grades are split by term segment).', path: (a) => `/courses/${a.course_id}/grading_periods`, schema: { course_id: COURSE } });
-  get({ name: 'get_my_assignment_analytics', group: E, description: 'Per-assignment analytics for you: your score against the class MEDIAN, min and max, plus on-time status. One of the most useful endpoints Canvas exposes to students.', path: (a) => `/courses/${a.course_id}/analytics/users/self/assignments`, schema: { course_id: COURSE } });
-  get({ name: 'get_my_activity_analytics', group: E, description: 'Your page views and participations in a course, bucketed by day.', path: (a) => `/courses/${a.course_id}/analytics/users/self/activity`, schema: { course_id: COURSE } });
-  get({ name: 'get_my_communication_analytics', group: E, description: 'Message volume between you and the instructor in a course, by day.', path: (a) => `/courses/${a.course_id}/analytics/users/self/communication`, schema: { course_id: COURSE } });
+  get({ name: 'list_grading_periods', group: E, path: (a) => `/courses/${a.course_id}/grading_periods`, schema: { course_id: COURSE } });
+  get({ name: 'get_my_assignment_analytics', group: E, path: (a) => `/courses/${a.course_id}/analytics/users/self/assignments`, schema: { course_id: COURSE } });
+  get({ name: 'get_my_activity_analytics', group: E, path: (a) => `/courses/${a.course_id}/analytics/users/self/activity`, schema: { course_id: COURSE } });
+  get({ name: 'get_my_communication_analytics', group: E, path: (a) => `/courses/${a.course_id}/analytics/users/self/communication`, schema: { course_id: COURSE } });
   tool({
     name: 'get_unposted_grades', group: E,
-    description: 'Work you turned in that has no grade to see yet: not graded, or graded but not released. Canvas never shows a student a score before the teacher releases it.',
     schema: { course_id: COURSE.optional().describe('Only this course. Leave empty for every active course.') },
     handler: async (a) => {
       const courses = a.course_id ? [await canvas.get(`/courses/${a.course_id}`, null, { ttl: 300000 })] : await activeCourses();
@@ -131,7 +129,6 @@ export default function register(ctx) {
 
   tool({
     name: 'compute_needed_score', group: E,
-    description: 'Pure math, no writes: given a target final percentage, compute what average you need on remaining ungraded work in a course. Accounts for assignment-group weighting.',
     schema: { course_id: COURSE, target_percent: z.number().describe('Target final grade percentage, e.g. 90'), grading_period_id: PERIOD },
     handler: async (a) => {
       const groups = await groupsOf(a);
@@ -141,7 +138,6 @@ export default function register(ctx) {
 
   tool({
     name: 'grade_impact_ranking', group: E,
-    description: 'Rank ungraded/upcoming assignments in a course by how much each point moves your final grade. Tells you where effort actually pays.',
     schema: { course_id: COURSE },
     handler: async (a) => {
       const groups = await groupsOf(a);
@@ -168,7 +164,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_grade_trend', group: E,
-    description: 'Chronological list of graded assignments in a course with a running average, showing whether your grade is climbing or sliding.',
     schema: { course_id: COURSE },
     handler: async (a) => {
       const subs = await canvas.paginate(`/courses/${a.course_id}/students/submissions`, { student_ids: ['self'], include: ['assignment'], per_page: 100 }, { max: 300 });
@@ -189,10 +184,12 @@ export default function register(ctx) {
     schema: {
       course_id: COURSE,
       targets: z.array(z.number().min(0).max(100)).optional().describe('Your own target percentages instead of letter grades, e.g. [93, 85].'),
+      scores: z.record(z.string(), z.union([z.number(), z.string()])).optional().describe('Pretend scores for several assignments at once, by name or ID, in points or percent, e.g. {"Final exam": "85%", "Lab 4": 10}. Nothing is written to Canvas.'),
       grading_period_id: PERIOD,
     },
     handler: async (a) => {
-      const groups = await groupsOf(a);
+      const real = await groupsOf(a);
+      const { groups, used, unknown } = a.scores ? withScores(real, a.scores) : { groups: real };
       const course = await courseOf(a.course_id);
       let cutoffs;
       let source = 'the usual scale (A 90, B 80, C 70, D 60), because Canvas lists no scale for this course';
@@ -205,7 +202,7 @@ export default function register(ctx) {
         if (std) { cutoffs = cutoffsFromStandard(std); source = `this course's grading scheme${std.title ? ` (${std.title})` : ''}`; }
         else source = 'the usual scale (A 90, B 80, C 70, D 60). This course has its own scale, and Canvas didn\'t share it, so check the syllabus and pass the real cutoffs as targets';
       }
-      return ok({ course: course.name, course_id: a.course_id, cutoffs_from: source, ...calculateScenarios(groups, { weighted: isWeighted(groups, course), ...(cutoffs ? { cutoffs } : {}) }) });
+      return ok({ course: course.name, course_id: a.course_id, cutoffs_from: source, ...omitEmpty({ pretend_scores: used, no_such_assignment: unknown }), ...calculateScenarios(groups, { weighted: isWeighted(groups, course), ...(cutoffs ? { cutoffs } : {}) }) });
     },
   });
 }

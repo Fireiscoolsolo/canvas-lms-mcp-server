@@ -1,4 +1,5 @@
-// Turns Canvas course files (PDF, Word, PowerPoint and plain text) into text the assistant can read.
+// Turns Canvas course files (PDF, Office, OpenDocument, e-books, notebooks, captions and plain text) into text the
+// assistant can read.
 // Pure functions over the downloaded bytes, so they can be unit tested without Canvas.
 // The PDF and Office readers are large, so they load the first time a file needs them, not at server start.
 const loadZip = async () => (await import('jszip')).default;
@@ -53,6 +54,12 @@ export function kindOf(name, contentType) {
   if (ext === 'pdf' || ct.includes('application/pdf')) return 'pdf';
   if (ext === 'docx' || ct.includes('wordprocessingml')) return 'docx';
   if (ext === 'pptx' || ct.includes('presentationml')) return 'pptx';
+  if (ext === 'xlsx' || ext === 'xlsm' || ct.includes('spreadsheetml')) return 'xlsx';
+  if (['odt', 'odp', 'ods'].includes(ext) || ct.includes('opendocument')) return 'opendocument';
+  if (ext === 'epub' || ct.includes('application/epub')) return 'epub';
+  if (ext === 'ipynb') return 'notebook';
+  if (ext === 'rtf' || /\/rtf\b/.test(ct)) return 'rtf';
+  if (ext === 'vtt' || ext === 'srt' || ct.includes('text/vtt')) return 'captions';
   if (ext === 'html' || ext === 'htm' || ct.includes('text/html')) return 'html';
   if (TEXT_EXTENSIONS.has(ext) || ct.startsWith('text/')) return 'text';
   return null;
@@ -128,6 +135,143 @@ async function pptxText(buf, budget) {
   return out.join('\n\n');
 }
 
+/** Every <name …>…</name> in order, as [attributes, inside]. Walks once, so a crafted file can't make it slow. */
+function* elements(xml, name) {
+  const open = new RegExp(`<${name}(\\s[^<>]*|/)?>`, 'g');
+  for (let m; (m = open.exec(xml));) {
+    if (m[1]?.endsWith('/')) { yield [m[1], '']; continue; }
+    const end = xml.indexOf(`</${name}>`, open.lastIndex);
+    if (end < 0) return;
+    yield [m[1] || '', xml.slice(open.lastIndex, end)];
+    open.lastIndex = end;
+  }
+}
+const attr = (attributes, name) => decodeXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes || '')?.[1] ?? '');
+const row = (cells) => cells.join(' | ').replace(/[ |]+$/, '');
+
+/** A folder-relative link inside a zip file, as the name of the file it points to. */
+const inside = (from, href) => decodeURIComponent(new URL(href, `http://x/${from}`).pathname.slice(1));
+
+/** Excel keeps a date as days since 1900 and only its format says it is one. */
+const excelDate = (n) => new Date(Date.UTC(1899, 11, 30) + Math.round(n * 1440) * 60000).toISOString().slice(0, 16).replace('T', ' ').replace(' 00:00', '');
+
+async function xlsxText(buf, budget) {
+  const zip = await (await loadZip()).loadAsync(buf);
+  const part = async (name) => String(await readEntry(zip, name, budget) || '');
+  const targets = new Map([...elements(await part('xl/_rels/workbook.xml.rels'), 'Relationship')].map(([a]) => [attr(a, 'Id'), inside('xl/workbook.xml', attr(a, 'Target'))]));
+  const words = (xml) => [...elements(xml, 't')].map(([, t]) => decodeXml(t)).join('');
+  const shared = [...elements(await part('xl/sharedStrings.xml'), 'si')].map(([, si]) => words(si));
+  const styles = await part('xl/styles.xml');
+  const custom = new Map([...elements(styles, 'numFmt')].map(([a]) => [attr(a, 'numFmtId'), attr(a, 'formatCode').replace(/"[^"]*"|\[[^\]]*\]/g, '')]));
+  const dated = [...elements([...elements(styles, 'cellXfs')][0]?.[1] || '', 'xf')].map(([a]) => { const id = attr(a, 'numFmtId'); return /^(1[4-7]|22)$/.test(id) || /[dy]/i.test(custom.get(id) || ''); });
+  const out = [];
+  for (const [sheet] of elements(await part('xl/workbook.xml'), 'sheet')) {
+    const rows = [];
+    for (const [, cells] of elements(await part(targets.get(attr(sheet, 'r:id')) || ''), 'row')) {
+      const line = [];
+      for (const [a, c] of elements(cells, 'c')) {
+        const column = [...attr(a, 'r').replace(/\d+$/, '')].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0) - 1;
+        const v = decodeXml([...elements(c, 'v')][0]?.[1] || '');
+        while (line.length < column && line.length < 200) line.push('');
+        const type = attr(a, 't');
+        line.push(type === 's' ? shared[Number(v)] ?? '' : type === 'inlineStr' ? words(c) : type === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : v && !type && dated[Number(attr(a, 's'))] ? excelDate(Number(v)) : v);
+      }
+      if (line.some(Boolean)) rows.push(row(line));
+    }
+    out.push(`--- Sheet: ${attr(sheet, 'name')} ---\n${rows.join('\n') || '(empty)'}`);
+  }
+  if (!out.length) throw new Error("This Excel file doesn't contain a readable sheet.");
+  return out.join('\n\n');
+}
+
+/** LibreOffice and Google Docs exports: one line per paragraph, heading or table row. */
+async function openDocumentText(buf, budget) {
+  const xml = await readEntry(await (await loadZip()).loadAsync(buf), 'content.xml', budget);
+  if (!xml) throw new Error("This OpenDocument file doesn't contain readable text.");
+  const plain = (s) => decodeXml(s.replace(/<text:tab[^<>]*>/g, '\t').replace(/<text:(s|line-break)\b[^<>]*>/g, ' ').replace(/<[^<>]*>/g, ''));
+  const lines = [];
+  // Table rows first become one paragraph each, so what's left is a flat list of paragraphs and headings.
+  let rest = '';
+  let from = 0;
+  for (const [, cells] of elements(xml, 'table:table-row')) {
+    const at = xml.indexOf(cells, from);
+    const line = [];
+    for (const [a, c] of elements(cells, 'table:table-cell')) {
+      const text = plain(c.replaceAll('</text:p>', ' ')).trim();
+      line.push(...Array(text ? Math.min(Number(attr(a, 'table:number-columns-repeated')) || 1, 50) : 1).fill(text));
+    }
+    rest += `${xml.slice(from, at)}<text:p>${row(line).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</text:p>`;
+    from = at + cells.length;
+  }
+  for (const piece of (rest + xml.slice(from)).split(/<\/text:[ph]>/).slice(0, -1)) {
+    const text = plain(piece.slice(Math.max(piece.lastIndexOf('<text:p>'), piece.lastIndexOf('<text:p '), piece.lastIndexOf('<text:h>'), piece.lastIndexOf('<text:h '))));
+    if (text.trim()) lines.push(text.trimEnd());
+  }
+  return lines.join('\n');
+}
+
+async function epubText(buf, budget, html2text) {
+  const zip = await (await loadZip()).loadAsync(buf);
+  const part = async (name) => String(await readEntry(zip, name, budget) || '');
+  const book = attr([...elements(await part('META-INF/container.xml'), 'rootfile')][0]?.[0], 'full-path');
+  const opf = await part(book);
+  const files = new Map([...elements(opf, 'item')].map(([a]) => [attr(a, 'id'), attr(a, 'href')]));
+  const chapters = [];
+  for (const [a] of elements(opf, 'itemref')) if (files.has(attr(a, 'idref'))) chapters.push(html2text(await part(inside(book, files.get(attr(a, 'idref'))))).trim());
+  if (!chapters.length) throw new Error("This e-book doesn't contain readable chapters. It may be copy-protected.");
+  return chapters.filter(Boolean).join('\n\n');
+}
+
+function notebookText(source) {
+  const joined = (x) => (Array.isArray(x) ? x.join('') : String(x ?? '')).trimEnd();
+  return (JSON.parse(source).cells || []).map((c) => {
+    if (c.cell_type !== 'code') return joined(c.source);
+    const results = (c.outputs || []).map((o) => joined(o.text ?? o.data?.['text/plain'] ?? (o.ename && `${o.ename}: ${o.evalue}`))).filter(Boolean);
+    return [`[code]\n${joined(c.source)}`, results.length && `[result]\n${results.join('\n')}`].filter(Boolean).join('\n');
+  }).filter(Boolean).join('\n\n');
+}
+
+const RTF_HIDDEN = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'object', 'header', 'footer', 'listtable', 'listoverridetable']);
+const RTF_CHARS = { par: '\n', line: '\n', row: '\n', page: '\n', cell: ' | ', tab: '\t', emdash: '—', endash: '–', lquote: '‘', rquote: '’', ldblquote: '“', rdblquote: '”', bullet: '•' };
+
+function rtfText(source) {
+  const groups = [];
+  let state = { hidden: false, fallback: 1 };
+  let skip = 0; // characters that stand in for a \u letter, for programs that can't show it
+  let out = '';
+  const put = (s) => { const kept = s.slice(skip); skip = Math.max(0, skip - s.length); if (!state.hidden) out += kept; };
+  for (const [, word, number, hex, symbol, brace, plain] of source.matchAll(/\\([a-z]+)(-?\d+)? ?|\\'([0-9a-f]{2})|\\([^a-z])|([{}])|([^\\{}\r\n]+)/gi)) {
+    if (brace === '{') { groups.push(state); state = { ...state }; } else if (brace) { state = groups.pop() || state; skip = 0; }
+    else if (plain) put(plain);
+    else if (hex) put(new TextDecoder('windows-1252').decode(Uint8Array.of(parseInt(hex, 16))));
+    else if (symbol) { if (symbol === '*') state.hidden = true; else if ('\\{}'.includes(symbol)) put(symbol); else if (symbol === '~') put(' '); }
+    else if (word === 'u') { if (!state.hidden) out += String.fromCharCode((Number(number) + 65536) % 65536); skip = state.fallback; }
+    else if (word === 'uc') state.fallback = Number(number) || 0;
+    else if (RTF_HIDDEN.has(word)) state.hidden = true;
+    else if (RTF_CHARS[word]) put(RTF_CHARS[word]);
+  }
+  return out.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** Subtitles (WebVTT or SRT) as a transcript: running text, with the time at the start and then every two minutes. */
+export function captionText(source) {
+  const lines = [];
+  let last = -Infinity;
+  let previous = '';
+  for (const cue of String(source).replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
+    const rows = cue.split('\n');
+    const at = rows.findIndex((r) => r.includes('-->'));
+    if (at < 0) continue;
+    const [s = 0, m = 0, h = 0] = rows[at].trim().split(/[\s.,]/)[0].split(':').map(Number).reverse();
+    const seconds = h * 3600 + m * 60 + s;
+    const text = decodeXml(rows.slice(at + 1).join(' ').replace(/<[^<>]*>/g, '')).replace(/\s+/g, ' ').trim();
+    if (!text || text === previous) continue; // live captions repeat a line while it scrolls
+    previous = text;
+    if (seconds - last >= 120) { lines.push(`[${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}] ${text}`); last = seconds; } else lines[lines.length - 1] += ` ${text}`;
+  }
+  return lines.join('\n');
+}
+
 async function pdfText(buf) {
   const { extractText, getDocumentProxy } = await loadPdf();
   const pdf = await getDocumentProxy(new Uint8Array(buf));
@@ -148,12 +292,19 @@ function decodeText(buf) {
 export async function extractFileText(buf, { name, contentType, html2text = (s) => s, maxUnzipped = MAX_UNZIPPED_BYTES }) {
   const kind = kindOf(name, contentType);
   if (!kind) {
-    throw new Error(`Can't read "${name}". Supported: PDF, Word (.docx), PowerPoint (.pptx), web pages and plain-text files. Older .doc and .ppt files aren't supported; ask for a PDF version or open them in Office and save as .docx/.pptx.`);
+    throw new Error(`Can't read "${name}". Supported: PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), OpenDocument, RTF, e-books (.epub), Jupyter notebooks, captions, web pages and plain-text files. Older .doc, .ppt and .xls files aren't supported; ask for a PDF version or open them in Office and save as .docx, .pptx or .xlsx.`);
   }
+  const budget = { max: maxUnzipped, left: maxUnzipped };
   let text;
   if (kind === 'pdf') text = await pdfText(buf);
-  else if (kind === 'docx') text = await docxText(buf, { max: maxUnzipped, left: maxUnzipped });
-  else if (kind === 'pptx') text = await pptxText(buf, { max: maxUnzipped, left: maxUnzipped });
+  else if (kind === 'docx') text = await docxText(buf, budget);
+  else if (kind === 'pptx') text = await pptxText(buf, budget);
+  else if (kind === 'xlsx') text = await xlsxText(buf, budget);
+  else if (kind === 'opendocument') text = await openDocumentText(buf, budget);
+  else if (kind === 'epub') text = await epubText(buf, budget, html2text);
+  else if (kind === 'notebook') text = notebookText(decodeText(buf));
+  else if (kind === 'rtf') text = rtfText(Buffer.from(buf).toString('latin1'));
+  else if (kind === 'captions') text = captionText(decodeText(buf));
   else if (kind === 'html') text = html2text(decodeText(buf));
   else text = decodeText(buf);
   return { kind, text };

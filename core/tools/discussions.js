@@ -2,18 +2,20 @@
 import { z } from 'zod';
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, pick, omitEmpty, fence, html2text, assertClean, localize, dayKey, addDays, announcements, ID, COURSE, LIMIT, TOPIC_FIELDS, friendly, activeCourses, me, textToHtml, CanvasError } = ctx;
+  const { tool, get, canvas, ok, pick, omitEmpty, fence, html2text, assertClean, localize, dayKey, addDays, announcements, place, ID, COURSE, GROUP, LIMIT, TOPIC_FIELDS, friendly, activeCourses, me, textToHtml, CanvasError } = ctx;
 
   const G = 'discussions';
 
-  get({ name: 'list_topics', group: G, description: 'Discussion topics in a course, with unread counts and whether an initial post is required before you can see replies.', path: (a) => `/courses/${a.course_id}/discussion_topics`, schema: { course_id: COURSE, only_announcements: z.boolean().optional(), search_term: z.string().optional(), limit: LIMIT }, params: (a) => ({ only_announcements: a.only_announcements, search_term: a.search_term, order_by: 'recent_activity' }), map: (t) => ({ ...t, due_at: t.assignment?.due_at, points_possible: t.assignment?.points_possible }), paginate: true, fields: TOPIC_FIELDS });
-  get({ name: 'get_topic', group: G, description: 'One discussion topic with its prompt. Body is provenance-fenced.', path: (a) => `/courses/${a.course_id}/discussion_topics/${a.topic_id}`, schema: { course_id: COURSE, topic_id: ID }, fenceFields: ['message'] });
+  get({ name: 'list_topics', group: G, path: (a) => `/courses/${a.course_id}/discussion_topics`, schema: { course_id: COURSE, only_announcements: z.boolean().optional(), search_term: z.string().optional(), limit: LIMIT }, params: (a) => ({ only_announcements: a.only_announcements, search_term: a.search_term, order_by: 'recent_activity' }), map: (t) => ({ ...t, due_at: t.assignment?.due_at, points_possible: t.assignment?.points_possible }), paginate: true, fields: TOPIC_FIELDS });
+  get({ name: 'get_topic', group: G, path: (a) => `/courses/${a.course_id}/discussion_topics/${a.topic_id}`, schema: { course_id: COURSE, topic_id: ID }, fenceFields: ['message'] });
 
   /**
    * Where a topic's posts are. In a group discussion the course's topic is only a cover: each group has its own copy, and
    * a post on the cover reaches nobody's group.
    */
   async function whereItLives(a) {
+    if (a.group_id) return { topic: await canvas.get(`${place(a)}/discussion_topics/${a.topic_id}`), path: `${place(a)}/discussion_topics/${a.topic_id}`, seen_by: 'your group' };
+    place(a);
     const topic = await canvas.get(`/courses/${a.course_id}/discussion_topics/${a.topic_id}`);
     const children = topic.group_topic_children || [];
     if (!children.length) return { topic, path: `/courses/${a.course_id}/discussion_topics/${a.topic_id}`, seen_by: 'everyone in the course' };
@@ -47,8 +49,7 @@ export default function register(ctx) {
 
   tool({
     name: 'get_full_topic_view', group: G,
-    description: 'Fetch an ENTIRE discussion thread (all entries and nested replies) in a single request instead of paginating. Much cheaper on rate limits. All participant text is provenance-fenced because classmates wrote it.',
-    schema: { course_id: COURSE, topic_id: ID, max_entries: z.number().int().positive().optional() },
+    schema: { course_id: COURSE.optional(), group_id: GROUP, topic_id: ID, max_entries: z.number().int().positive().optional() },
     handler: async (a) => {
       const { topic, path, seen_by } = await whereItLives(a);
       const { posts, names, unread, note } = await readThread(path);
@@ -79,8 +80,8 @@ export default function register(ctx) {
     },
   });
 
-  get({ name: 'list_entries', group: G, description: 'Top-level entries in a discussion topic (paginated form).', path: (a) => `/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries`, schema: { course_id: COURSE, topic_id: ID, limit: LIMIT }, paginate: true, max: 100, fenceFields: ['message'] });
-  get({ name: 'list_entry_replies', group: G, description: 'Replies nested under one discussion entry.', path: (a) => `/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries/${a.entry_id}/replies`, schema: { course_id: COURSE, topic_id: ID, entry_id: ID, limit: LIMIT }, paginate: true, fenceFields: ['message'] });
+  get({ name: 'list_entries', group: G, path: (a) => `/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries`, schema: { course_id: COURSE, topic_id: ID, limit: LIMIT }, paginate: true, max: 100, fenceFields: ['message'] });
+  get({ name: 'list_entry_replies', group: G, path: (a) => `/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries/${a.entry_id}/replies`, schema: { course_id: COURSE, topic_id: ID, entry_id: ID, limit: LIMIT }, paginate: true, fenceFields: ['message'] });
 
   /** One post in a thread as the approval should show it: who wrote it and how it begins. */
   const quoted = async (path, id) => {
@@ -92,32 +93,31 @@ export default function register(ctx) {
 
   const postEntry = async (a) => { assertClean(a.message, 'discussion post'); const { path } = await whereItLives(a); const r = await canvas.post(`${path}/entries`, { message: textToHtml(a.message) }); return ok(pick(r, ['id', 'created_at', 'message']), 'Posted.'); };
   postEntry.preview = async (a) => { const { topic, seen_by } = await whereItLives(a); return { action: 'POST in a class discussion', course_id: a.course_id, topic: topic.title, visible_to: seen_by, locked: topic.locked || undefined, message: a.message }; };
-  tool({ name: 'post_entry', group: G, write: true, confirm: true, description: 'Post a new top-level entry to a course discussion. Visible to the whole class.', schema: { course_id: COURSE, topic_id: ID, message: z.string() }, handler: postEntry });
+  tool({ name: 'post_entry', group: G, write: true, confirm: true, schema: { course_id: COURSE, topic_id: ID, message: z.string() }, handler: postEntry });
 
   const replyEntry = async (a) => { assertClean(a.message, 'discussion reply'); const { path } = await whereItLives(a); const r = await canvas.post(`${path}/entries/${a.entry_id}/replies`, { message: textToHtml(a.message) }); return ok(pick(r, ['id', 'created_at', 'message']), 'Replied.'); };
   replyEntry.preview = async (a) => { const { topic, path, seen_by } = await whereItLives(a); const { author, text } = await quoted(path, a.entry_id); return { action: 'REPLY in a class discussion', topic: topic.title, replying_to: author, their_post: text, visible_to: seen_by, message: a.message }; };
-  tool({ name: 'reply_to_entry', group: G, write: true, confirm: true, description: 'Reply to a specific discussion entry. Visible to the whole class.', schema: { course_id: COURSE, topic_id: ID, entry_id: ID, message: z.string() }, handler: replyEntry });
+  tool({ name: 'reply_to_entry', group: G, write: true, confirm: true, schema: { course_id: COURSE, topic_id: ID, entry_id: ID, message: z.string() }, handler: replyEntry });
 
   tool({
-    name: 'edit_my_entry', group: G, write: true, confirm: true, description: 'Edit one of your own discussion entries, if the course allows editing.', schema: { course_id: COURSE, topic_id: ID, entry_id: ID, message: z.string() },
+    name: 'edit_my_entry', group: G, write: true, confirm: true, schema: { course_id: COURSE, topic_id: ID, entry_id: ID, message: z.string() },
     preview: async (a) => { const { topic, path, seen_by } = await whereItLives(a); const { text, updated_at } = await quoted(path, a.entry_id); return { action: 'REPLACE the text of your discussion post', topic: topic.title, post_now: text, updated_at, visible_to: seen_by, new_text: a.message }; },
     handler: async (a) => { assertClean(a.message, 'edited post'); const { path } = await whereItLives(a); return ok(await canvas.put(`${path}/entries/${a.entry_id}`, { message: textToHtml(a.message) }), 'Edited.'); },
   });
   tool({
-    name: 'delete_my_entry', group: G, write: true, confirm: true, description: 'Delete one of your own discussion entries.', schema: { course_id: COURSE, topic_id: ID, entry_id: ID },
+    name: 'delete_my_entry', group: G, write: true, confirm: true, schema: { course_id: COURSE, topic_id: ID, entry_id: ID },
     preview: async (a) => { const { topic, path } = await whereItLives(a); const { text, updated_at } = await quoted(path, a.entry_id); return { action: 'DELETE your discussion post', topic: topic.title, post: text, entry_id: a.entry_id, updated_at }; },
     handler: async (a) => { const { path } = await whereItLives(a); return ok(await canvas.del(`${path}/entries/${a.entry_id}`), 'Deleted.'); },
   });
-  tool({ name: 'rate_entry', group: G, write: true, confirm: true, preview: async (a) => ({ action: a.rating ? 'LIKE this discussion entry, which classmates can see' : 'REMOVE your like from this discussion entry', ...a }), description: 'Like/rate a discussion entry, where the instructor enabled rating.', schema: { course_id: COURSE, topic_id: ID, entry_id: ID, rating: z.number().int().min(0).max(1).describe('1 to like, 0 to remove') }, handler: async (a) => ok(await canvas.post(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries/${a.entry_id}/rating`, { rating: a.rating })) });
-  tool({ name: 'mark_topic_read', group: G, write: true, description: 'Mark a discussion topic as read.', schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/read`); return ok({ marked_read: true }); } });
-  tool({ name: 'mark_all_entries_read', group: G, write: true, description: 'Mark every entry in a discussion topic as read.', schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/read_all`); return ok({ marked_all_read: true }); } });
-  tool({ name: 'mark_entry_read', group: G, write: true, description: 'Mark one discussion entry as read.', schema: { course_id: COURSE, topic_id: ID, entry_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries/${a.entry_id}/read`); return ok({ marked_read: true }); } });
-  tool({ name: 'subscribe_topic', group: G, write: true, description: 'Subscribe to a discussion topic to get notified of replies.', schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/subscribed`); return ok({ subscribed: true }); } });
-  tool({ name: 'unsubscribe_topic', group: G, write: true, description: 'Unsubscribe from a discussion topic.', schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.del(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/subscribed`); return ok({ subscribed: false }); } });
+  tool({ name: 'rate_entry', group: G, write: true, confirm: true, preview: async (a) => ({ action: a.rating ? 'LIKE this discussion entry, which classmates can see' : 'REMOVE your like from this discussion entry', ...a }), schema: { course_id: COURSE, topic_id: ID, entry_id: ID, rating: z.number().int().min(0).max(1).describe('1 to like, 0 to remove') }, handler: async (a) => ok(await canvas.post(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries/${a.entry_id}/rating`, { rating: a.rating })) });
+  tool({ name: 'mark_topic_read', group: G, write: true, schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/read`); return ok({ marked_read: true }); } });
+  tool({ name: 'mark_all_entries_read', group: G, write: true, schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/read_all`); return ok({ marked_all_read: true }); } });
+  tool({ name: 'mark_entry_read', group: G, write: true, schema: { course_id: COURSE, topic_id: ID, entry_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/entries/${a.entry_id}/read`); return ok({ marked_read: true }); } });
+  tool({ name: 'subscribe_topic', group: G, write: true, schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.put(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/subscribed`); return ok({ subscribed: true }); } });
+  tool({ name: 'unsubscribe_topic', group: G, write: true, schema: { course_id: COURSE, topic_id: ID }, handler: async (a) => { await canvas.del(`/courses/${a.course_id}/discussion_topics/${a.topic_id}/subscribed`); return ok({ subscribed: false }); } });
 
   tool({
     name: 'list_announcements', group: G,
-    description: 'Announcements across one or many courses in a single call. Announcement bodies are provenance-fenced.',
     schema: { course_ids: z.array(z.string()).optional().describe('Course IDs; omit for all active courses'), start_date: z.string().optional(), end_date: z.string().optional(), unread_only: z.boolean().optional().describe('If true, only announcements you have not read yet.'), limit: LIMIT },
     handler: async (a) => {
       const all = await activeCourses();
@@ -133,7 +133,7 @@ export default function register(ctx) {
     },
   });
 
-  get({ name: 'get_unread_discussion_count', group: G, description: 'Unread discussion counts per topic in a course. Cheap.', path: (a) => `/courses/${a.course_id}/discussion_topics`, schema: { course_id: COURSE }, paginate: true, fields: ['id', 'title', 'unread_count', 'read_state', 'last_reply_at'] });
+  get({ name: 'get_unread_discussion_count', group: G, path: (a) => `/courses/${a.course_id}/discussion_topics`, schema: { course_id: COURSE }, paginate: true, fields: ['id', 'title', 'unread_count', 'read_state', 'last_reply_at'] });
 
   // School-wide notices. Canvas resolves "self" to your school's main account; older setups need the
   // account ID from one of your courses instead.

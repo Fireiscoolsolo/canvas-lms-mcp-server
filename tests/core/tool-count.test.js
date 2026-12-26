@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect } from './fake-canvas.js';
+import { TOOL_DOCS } from '../../core/tool-docs.js';
 import { profileTable, START, END, PLACES as TABLE_PLACES } from '../../scripts/profile-table.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -69,4 +70,9 @@ test('a count that is off is caught', () => {
     fs.writeFileSync(path.join(dir, 'README.md'), 'Now with 236 student tools. The core profile has about 50 tools.');
     assert.deepEqual(wrongCounts(dir, 237), ['README.md: 236 student tools']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the README names every tool that only works for teachers, and no other', () => {
+  const said = /only teachers an answer to these: ([^\n]*)\./.exec(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8'))?.[1].match(/\w+/g);
+  assert.deepEqual(said, Object.entries(TOOL_DOCS).filter(([, d]) => /For teachers/.test(d.description || '')).map(([n]) => n).sort());
 });

@@ -39,7 +39,6 @@ export class CanvasError extends Error {
   }
 }
 
-/** Normalize the base URL. Accepts with or without https://, a trailing slash and /api/v1. */
 /** A Canvas on this computer, which is the only place an unencrypted address is allowed (for development). */
 const onThisComputer = (host) => /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i.test(host) || /\.localhost$/i.test(host);
 

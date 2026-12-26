@@ -101,8 +101,9 @@ test('when the supervisor is killed, the server and the tunnel don\'t stay behin
   const one = await supervisor('killed', pub);
   try {
     const up = Date.now() + 30000;
-    while (Date.now() < up && !one.log().includes('active and serving')) await sleep(300);
-    assert.ok(await listening(one.port) && await listening(one.metrics), one.log());
+    const running = async () => one.log().includes('active and serving') && await listening(one.port) && await listening(one.metrics);
+    while (Date.now() < up && !(await running())) await sleep(300);
+    assert.ok(await running(), one.log());
     one.kill();
     const gone = Date.now() + 15000;
     while (Date.now() < gone && (await listening(one.port) || await listening(one.metrics))) await sleep(300);

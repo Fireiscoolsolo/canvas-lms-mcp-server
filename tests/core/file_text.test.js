@@ -69,7 +69,7 @@ test('extractFileText handles text and HTML, and explains unsupported files', as
   assert.deepEqual(await extractFileText(Buffer.from('a,b\n1,2'), { name: 'data.csv' }), { kind: 'text', text: 'a,b\n1,2' });
   const html = await extractFileText(Buffer.from('<p>Hi</p>'), { name: 'page.html', html2text: (s) => s.replace(/<[^>]+>/g, '') });
   assert.deepEqual(html, { kind: 'html', text: 'Hi' });
-  await assert.rejects(extractFileText(Buffer.from('x'), { name: 'old.ppt' }), /Older \.doc and \.ppt files aren't supported/);
+  await assert.rejects(extractFileText(Buffer.from('x'), { name: 'old.ppt' }), /Older \.doc, \.ppt and \.xls files aren't supported/);
 });
 
 const office = async (files, name) => { const zip = new JSZip(); for (const [k, v] of Object.entries(files)) zip.file(k, v); return (await extractFileText(await zip.generateAsync({ type: 'nodebuffer' }), { name })).text; };

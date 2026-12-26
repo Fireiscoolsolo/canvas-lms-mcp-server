@@ -63,7 +63,7 @@ test('server offers prompts and attachable Canvas items', { timeout: 60000 }, as
   assert.ok(init.result.capabilities.prompts, 'prompts capability');
   assert.ok(init.result.capabilities.resources, 'resources capability');
   const prompts = await rpc('prompts/list', {});
-  assert.deepEqual(prompts.result.prompts.map((p) => p.name).sort(), ['catch_up_on_course', 'check_my_draft', 'daily_briefing', 'email_professor', 'exam_prep', 'feedback_review', 'grade_check', 'on_track_to_pass', 'plan_my_week', 'plan_study_blocks', 'quiz_me', 'semester_wrap_up', 'start_assignment', 'weekly_review', 'what_did_i_miss']);
+  assert.deepEqual(prompts.result.prompts.map((p) => p.name).sort(), ['catch_up_on_course', 'check_my_draft', 'daily_briefing', 'email_professor', 'exam_prep', 'feedback_review', 'grade_check', 'group_project', 'help_me_reply', 'make_flashcards', 'on_track_to_pass', 'peer_review', 'plan_my_week', 'plan_study_blocks', 'quiz_me', 'semester_wrap_up', 'start_assignment', 'start_of_term', 'summarize_lecture', 'summary_for_parent', 'weekly_review', 'what_did_i_miss', 'when_are_my_exams', 'where_do_i_start']);
   for (const p of prompts.result.prompts) assert.ok(p.title && p.description, `${p.name} has a title and description`);
 
   const exam = await rpc('prompts/get', { name: 'exam_prep', arguments: { course: 'Biology 101', exam: 'Midterm 2' } });

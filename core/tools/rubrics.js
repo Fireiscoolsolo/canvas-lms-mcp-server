@@ -6,13 +6,12 @@ export default function register(ctx) {
 
   const L = 'rubrics';
 
-  get({ name: 'list_rubrics', group: L, description: 'Rubrics defined in a course.', path: (a) => `/courses/${a.course_id}/rubrics`, schema: { course_id: COURSE }, paginate: true, fields: ['id', 'title', 'points_possible', 'free_form_criterion_comments'] });
-  get({ name: 'get_rubric', group: L, description: 'Full rubric with every criterion, rating level and point value. Read this BEFORE writing an assignment to know how it will be scored.', path: (a) => `/courses/${a.course_id}/rubrics/${a.rubric_id}`, schema: { course_id: COURSE, rubric_id: ID }, params: () => ({ include: ['assessments', 'associations'], style: 'full' }) });
-  get({ name: 'get_my_rubric_assessment', group: L, comments: true, description: 'How a rubric was applied to your submission, criterion by criterion.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['full_rubric_assessment'] }), fields: ['id', 'score', 'grade', 'full_rubric_assessment'] });
+  get({ name: 'list_rubrics', group: L, path: (a) => `/courses/${a.course_id}/rubrics`, schema: { course_id: COURSE }, paginate: true, fields: ['id', 'title', 'points_possible', 'free_form_criterion_comments'] });
+  get({ name: 'get_rubric', group: L, path: (a) => `/courses/${a.course_id}/rubrics/${a.rubric_id}`, schema: { course_id: COURSE, rubric_id: ID }, params: () => ({ include: ['assessments', 'associations'], style: 'full' }) });
+  get({ name: 'get_my_rubric_assessment', group: L, comments: true, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/submissions/self`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['full_rubric_assessment'] }), fields: ['id', 'score', 'grade', 'full_rubric_assessment'] });
 
   tool({
     name: 'list_my_peer_reviews', group: L,
-    description: 'Peer reviews assigned to YOU that still need completing. Checks both the direct assignment endpoint and the Planner feed, because the direct endpoint alone misses items.',
     schema: { course_id: z.string().optional().describe('Omit to check all active courses') },
     handler: async (a) => {
       // The planner is the only list of reviews a student owes. The assignment's own list shows a student the reviews of
@@ -36,7 +35,7 @@ export default function register(ctx) {
     },
   });
 
-  get({ name: 'get_peer_review_assignment', group: L, comments: true, description: 'Peer review records on a specific assignment.', path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/peer_reviews`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['user', 'submission_comments'] }) });
+  get({ name: 'get_peer_review_assignment', group: L, comments: true, path: (a) => `/courses/${a.course_id}/assignments/${a.assignment_id}/peer_reviews`, schema: { course_id: COURSE, assignment_id: ID }, params: () => ({ include: ['user', 'submission_comments'] }) });
   /**
    * Where the rubric scores of a peer review go. Canvas takes scores sent along with the comment from teachers only.
    * Throws before anything is sent when a student can't see that place, so a review never goes out by half.
@@ -61,11 +60,11 @@ export default function register(ctx) {
     const [asg, work] = [await canvas.get(at, { include: ['submission'] }), await canvas.get(`${at}/submissions/${a.student_id}`, { include: ['user'] })];
     return omitEmpty({ action: 'SEND a peer review to a classmate', student: work.user?.display_name || work.user?.name || `student ${a.student_id} (Canvas doesn't show the name)`, assignment: asg.name, comment: a.comment, rubric_scores: a.rubric_assessment, warning: 'The student you are reviewing will see this.' });
   };
-  tool({ name: 'submit_peer_review', group: L, write: true, confirm: true, description: 'Submit a peer review of a classmate: a comment and optionally a rubric assessment.', schema: { course_id: COURSE, assignment_id: ID, student_id: ID.describe('The student whose work you are reviewing'), comment: z.string(), rubric_assessment: z.record(z.string(), z.any()).optional() }, handler: submitPeer });
+  tool({ name: 'submit_peer_review', group: L, write: true, confirm: true, schema: { course_id: COURSE, assignment_id: ID, student_id: ID.describe('The student whose work you are reviewing'), comment: z.string(), rubric_assessment: z.record(z.string(), z.any()).optional() }, handler: submitPeer });
 
-  get({ name: 'list_outcomes', group: L, description: 'Learning outcomes linked to a course.', path: (a) => `/courses/${a.course_id}/outcome_group_links`, schema: { course_id: COURSE }, params: () => ({ outcome_style: 'full' }), paginate: true });
-  get({ name: 'get_outcome', group: L, description: 'Detail for one learning outcome including its mastery scale.', path: (a) => `/outcomes/${a.outcome_id}`, schema: { outcome_id: ID } });
-  get({ name: 'list_outcome_groups', group: L, description: 'Outcome group hierarchy in a course.', path: (a) => `/courses/${a.course_id}/outcome_groups`, schema: { course_id: COURSE }, paginate: true });
-  get({ name: 'get_my_outcome_results', group: L, description: 'Your mastery results against course learning outcomes.', path: (a) => `/courses/${a.course_id}/outcome_results`, schema: { course_id: COURSE }, params: () => ({ user_ids: ['self'], include: ['outcomes', 'alignments'] }) });
-  get({ name: 'get_outcome_rollup', group: L, description: 'Rolled-up mastery scores per outcome for you.', path: (a) => `/courses/${a.course_id}/outcome_rollups`, schema: { course_id: COURSE }, params: () => ({ user_ids: ['self'], include: ['outcomes'] }) });
+  get({ name: 'list_outcomes', group: L, path: (a) => `/courses/${a.course_id}/outcome_group_links`, schema: { course_id: COURSE }, params: () => ({ outcome_style: 'full' }), paginate: true });
+  get({ name: 'get_outcome', group: L, path: (a) => `/outcomes/${a.outcome_id}`, schema: { outcome_id: ID } });
+  get({ name: 'list_outcome_groups', group: L, path: (a) => `/courses/${a.course_id}/outcome_groups`, schema: { course_id: COURSE }, paginate: true });
+  get({ name: 'get_my_outcome_results', group: L, path: (a) => `/courses/${a.course_id}/outcome_results`, schema: { course_id: COURSE }, params: () => ({ user_ids: ['self'], include: ['outcomes', 'alignments'] }) });
+  get({ name: 'get_outcome_rollup', group: L, path: (a) => `/courses/${a.course_id}/outcome_rollups`, schema: { course_id: COURSE }, params: () => ({ user_ids: ['self'], include: ['outcomes'] }) });
 }

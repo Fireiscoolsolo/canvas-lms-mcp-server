@@ -45,7 +45,6 @@ export default function register(ctx) {
 
   tool({
     name: 'smart_search', group: M,
-    description: "Canvas's meaning-based (embedding) search over course content. This is a BETA Canvas feature with limited availability. Falls back to a plain keyword search when unavailable.",
     schema: { course_id: COURSE, query: z.string(), filter: z.array(z.enum(['pages', 'assignments', 'announcements', 'discussion_topics'])).optional() },
     handler: async (a) => {
       try {
@@ -60,14 +59,12 @@ export default function register(ctx) {
 
   tool({
     name: 'search_course_content', group: M,
-    description: 'Keyword search across a course: pages, assignments, announcements, discussions, the syllabus and module titles, plus file names. Works everywhere, unlike smart_search.',
     schema: { course_id: COURSE, query: z.string(), limit: LIMIT },
     handler: async (a) => ok(await keywordSearch(a)),
   });
 
   tool({
     name: 'grep_all_courses', group: M,
-    description: 'Search the names of assignments, discussions, announcements and files in every active course at once. It does not look inside them; use search_course_content for that.',
     schema: { query: z.string(), limit: LIMIT },
     handler: async (a, { progress }) => {
       const active = await canvas.paginate('/courses', { enrollment_state: 'active' }, { max: 40 });

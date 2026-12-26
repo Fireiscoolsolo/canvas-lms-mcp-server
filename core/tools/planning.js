@@ -23,7 +23,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_week_ahead', group: N,
-    description: 'One-call view of the coming week: everything due, course events, anything already missing, unread announcements and your unread inbox count. ' + NO_GUESS,
     schema: { days: z.number().int().positive().optional().describe('Default 7') },
     handler: async (a) => {
       const days = a.days || 7;
@@ -52,7 +51,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_workload_forecast', group: N,
-    description: 'Points at stake per week over the next N weeks, so you can see crunch weeks before they hit. Finished work is left out.',
     schema: { weeks: z.number().int().positive().optional().describe('Default 6') },
     handler: async (a) => {
       const weeks = a.weeks || 6;
@@ -72,7 +70,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_all_unread', group: N,
-    description: 'Every unread thing in one call: inbox messages, announcements, discussion replies and activity stream items. ' + NO_GUESS,
     handler: async () => {
       const part = parts();
       const courses = await activeCourses();
@@ -98,7 +95,6 @@ export default function register(ctx) {
 
   tool({
     name: 'course_health_check', group: N,
-    description: 'Complete status of one course: current grade, what is missing, what is ungraded, what is coming up, and unread discussions.',
     schema: { course_id: COURSE },
     handler: async (a) => {
       const course = await canvas.get(`/courses/${a.course_id}`, { include: ['total_scores', 'term'] });
@@ -136,7 +132,6 @@ export default function register(ctx) {
 
   tool({
     name: 'semester_snapshot', group: N,
-    description: 'Everything, everywhere, in one call: every active course with its grade, missing work, upcoming deadlines and unread counts. Expensive but comprehensive. Use at the start of a session.',
     handler: async (_a, { progress }) => {
       progress(0, 4, 'Reading your courses');
       const courses = await activeCourses();
@@ -177,7 +172,6 @@ export default function register(ctx) {
 
   tool({
     name: 'diff_since_last_check', group: N,
-    description: 'What changed since a given time, or since you last asked: new grades posted, new announcements, new discussion replies, new inbox messages. Remembers when you last checked, so "what\'s new?" works without a date.',
     schema: { since: z.string().optional().describe('ISO 8601 timestamp, e.g. 2026-09-01T00:00:00Z. Omit to use the last time this was checked (or 3 days ago the first time).') },
     handler: async (a) => {
       const key = `${BASE}|${(await me()).id}|diff_since_last_check`;
@@ -205,7 +199,6 @@ export default function register(ctx) {
 
   tool({
     name: 'syllabus_digest', group: N,
-    description: 'Pull a course syllabus and extract anything that looks like a date, percentage weight, or policy sentence. Rough heuristic extraction over the syllabus text.',
     schema: { course_id: COURSE },
     handler: async (a) => {
       const c = await canvas.get(`/courses/${a.course_id}`, { include: ['syllabus_body'] });
@@ -227,7 +220,6 @@ export default function register(ctx) {
 
   tool({
     name: 'deadline_conflict_check', group: N,
-    description: 'Find days in the next N days where multiple assignments are due, weighted by points, so you can spot pileups early.',
     schema: { days: z.number().int().positive().optional().describe('Default 30'), min_items: z.number().int().positive().optional().describe('Default 2') },
     handler: async (a) => {
       const byDay = new Map();
@@ -245,7 +237,6 @@ export default function register(ctx) {
 
   tool({
     name: 'study_priority_ranking', group: N,
-    description: 'Rank everything upcoming across all courses by a priority score combining its share of your grade, urgency, and how weak your current standing in that course is. Opinionated, and the formula is shown so you can disagree with it.',
     schema: { days: z.number().int().positive().optional().describe('Default 14') },
     handler: async (a) => {
       const days = a.days || 14;
@@ -280,7 +271,6 @@ export default function register(ctx) {
 
   tool({
     name: 'find_exams', group: N,
-    description: 'Finds upcoming exams, midterms, finals and tests in your assignments, quizzes and course calendars, with the date, points, how much of your grade each is and why it was picked. A best guess: check the syllabus.',
     schema: {
       course_id: COURSE.optional().describe('Only this course. Leave empty for your active courses.'),
       days: z.number().int().positive().max(180).optional().describe('How many days ahead to look. Default 60.'),
@@ -357,7 +347,6 @@ export default function register(ctx) {
 
   tool({
     name: 'download_all_course_files', group: N, local: true,
-    description: 'Bulk download every file you can access in a course to local disk. Can be a lot of requests and a lot of megabytes.',
     schema: { course_id: COURSE, dest_dir: z.string().optional(), max_files: z.number().int().positive().optional().describe('Default 50'), content_types: z.array(z.string()).optional() },
     handler: async (a, { progress }) => {
       const files = await canvas.paginate(`/courses/${a.course_id}/files`, { content_types: a.content_types }, { max: a.max_files || 50 });
@@ -387,7 +376,6 @@ export default function register(ctx) {
   tool({
     name: 'export_course_archive', group: N, write: true, confirm: true,
     preview: async (a) => ({ action: 'Ask Canvas to package this course, then download the archive', course_id: a.course_id, save_in: downloadFolder(a.dest_dir) }),
-    description: 'Trigger a full course export, poll until Canvas finishes packaging it, then download the .zip archive locally. Use before a term ends and access disappears. If it takes longer than timeout_seconds, you get the export ID to finish later.',
     schema: { course_id: COURSE, dest_dir: z.string().optional(), timeout_seconds: z.number().int().positive().optional().describe('How long to wait before handing back the export ID. Default 45, because some AI apps give up on longer calls.') },
     handler: async (a, { progress }) => {
       const dir = downloadFolder(a.dest_dir);

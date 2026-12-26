@@ -7,7 +7,7 @@ import { parseClock, planStudyBlocks } from '../study-plan.js';
 const PLANNABLE = ['assignment', 'quiz', 'discussion_topic', 'wiki_page', 'planner_note', 'calendar_event', 'announcement', 'assessment_request', 'sub_assignment'];
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, fail, omitEmpty, friendly, localize, dayKey, dayRange, addDays, activeCourses, me, parts, plannerItem, dueWork, calendarEvents, saveDownload, ID, LIMIT, BASE, TZ } = ctx;
+  const { tool, get, canvas, ok, fail, omitEmpty, friendly, localize, dayKey, dayRange, addDays, activeCourses, me, parts, plannerItem, dueWork, calendarEvents, saveDownload, CanvasError, ID, LIMIT, BASE, TZ } = ctx;
 
   const P = 'planner';
   const today = () => dayKey(Date.now());
@@ -292,8 +292,20 @@ export default function register(ctx) {
     },
   });
 
+  const MARK = 'Study block planned with your AI assistant.';
+  /** Study blocks from today on that this tool made earlier. Anything the student wrote is never in here. */
+  async function plannedBefore() {
+    const events = await calendarEvents({ from: today(), to: addDays(today(), 180), ttl: 0 });
+    const notes = await canvas.paginate('/planner_notes', { start_date: dayRange(today(), today()).start_date }, { max: 500, ttl: 0 });
+    return [
+      ...events.filter((e) => String(e.description || '').includes(MARK)).map((e) => ({ path: `/calendar_events/${e.id}`, title: `${e.title}, ${friendly(e.start_at)}` })),
+      ...notes.filter((n) => /^Study block until /.test(n.details || '')).map((n) => ({ path: `/planner_notes/${n.id}`, title: `${n.title}, ${friendly(n.todo_date)}` })),
+    ];
+  }
+
   const scheduleBlocks = async (a) => {
     const user = await me();
+    const before = a.replace ? await plannedBefore() : [];
     const created = [];
     const failed = [];
     for (const b of a.blocks) {
@@ -302,29 +314,38 @@ export default function register(ctx) {
           const r = await canvas.post('/planner_notes', omitEmpty({ title: b.title, todo_date: b.start, details: `Study block until ${localize(b.end)}.`, course_id: b.course_id }));
           created.push({ id: r.id, title: r.title, when: friendly(b.start) });
         } else {
-          const r = await canvas.post('/calendar_events', { calendar_event: { context_code: `user_${user.id}`, title: b.title, start_at: b.start, end_at: b.end, description: 'Study block planned with your AI assistant.' } });
+          const r = await canvas.post('/calendar_events', { calendar_event: { context_code: `user_${user.id}`, title: b.title, start_at: b.start, end_at: b.end, description: MARK } });
           created.push({ id: r.id, title: r.title, when: friendly(b.start) });
         }
       } catch (e) { failed.push({ title: b.title, error: e.message }); }
     }
-    return ok(omitEmpty({ added_to: a.add_to === 'planner' ? 'Canvas planner notes' : 'your Canvas calendar', created: created.length, items: created, failed }), `Added ${created.length} study block${created.length === 1 ? '' : 's'}.`);
+    // The old plan only goes once the whole new one is in.
+    let removed = 0;
+    if (!failed.length) for (const b of before) try { await canvas.del(b.path); removed += 1; } catch (e) { failed.push({ title: b.title, error: e.message }); }
+    return ok(omitEmpty({ added_to: a.add_to === 'planner' ? 'Canvas planner notes' : 'your Canvas calendar', created: created.length, items: created, removed_from_earlier_plan: removed || undefined, failed, note: failed.length && before.length && !removed ? 'The earlier plan was kept, because not every new block could be added.' : undefined }), `Added ${created.length} study block${created.length === 1 ? '' : 's'}${removed ? ` and removed ${removed} from the earlier plan` : ''}.`);
   };
-  scheduleBlocks.preview = async (a) => ({
-    action: `Add ${a.blocks.length} study blocks to ${a.add_to === 'planner' ? 'your Canvas planner' : 'your Canvas calendar'}`,
-    blocks: a.blocks.map((b) => `${b.title}, ${friendly(b.start)}`),
-    visible_to: 'only you',
-  });
+  scheduleBlocks.preview = async (a) => {
+    if (!a.blocks.length && !a.replace) throw new CanvasError('There are no blocks to add. To only clear the earlier plan, set replace to true.', { code: 'BLOCKED' });
+    const place = a.add_to === 'planner' ? 'your Canvas planner' : 'your Canvas calendar';
+    return omitEmpty({
+      action: `${a.blocks.length ? `Add ${a.blocks.length} study blocks to ${place}` : 'Clear your study plan'}${a.replace && a.blocks.length ? ', in place of the ones planned earlier' : ''}`,
+      blocks: a.blocks.map((b) => `${b.title}, ${friendly(b.start)}`),
+      removes: a.replace ? (await plannedBefore()).map((b) => b.title) : undefined,
+      visible_to: 'only you',
+    });
+  };
   tool({
     name: 'schedule_study_plan', group: P, write: true, confirm: true,
-    description: 'Put study blocks (from study_plan) on your personal Canvas calendar, or add them as planner notes. Only you see them. At most 60 blocks per call.',
+    description: 'Put study blocks (from study_plan) on your personal Canvas calendar, or add them as planner notes. Only you see them. At most 60 blocks per call. With replace, the study blocks this tool added earlier are removed, to plan again or (with no blocks) to clear the plan.',
     schema: {
       blocks: z.array(z.object({
         title: z.string().describe('Block title, e.g. "Study: Lab report".'),
         start: z.string().describe('Start, ISO 8601.'),
         end: z.string().describe('End, ISO 8601.'),
         course_id: z.string().optional().describe('Optional course ID.'),
-      })).min(1).max(60).describe('The blocks to add, usually copied from study_plan. At most 60; send the rest in a second call.'),
+      })).max(60).describe('The blocks to add, usually copied from study_plan. At most 60; send the rest in a second call.'),
       add_to: z.enum(['calendar', 'planner']).optional().describe('"calendar" (default) for timed calendar events, or "planner" for to-do notes.'),
+      replace: z.boolean().optional().describe('Also remove the study blocks this tool added earlier, from today on. Your own events stay.'),
     },
     handler: scheduleBlocks,
   });

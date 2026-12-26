@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
 import { addDays } from './format.js';
 import { CanvasError, fetchWithRetry, hostOf, refuseBlocked } from './canvas-client.js';
 
@@ -107,6 +108,12 @@ async function streamToFolder(res, folder, name, max) {
 }
 
 export const FIELDS = {
+  GROUP: z.string().optional().describe('For something in a student group: the group ID (from list_my_groups), in place of course_id.'),
+  /** Where a page or discussion lives: in a course or in a student group. */
+  place: ({ course_id: course, group_id: group }) => {
+    if (!course && !group) throw new CanvasError('Say where to look: give a course_id or group_id.', { code: 'BLOCKED' });
+    return group ? `/groups/${group}` : `/courses/${course}`;
+  },
   COURSE_FIELDS: ['id', 'name', 'course_code', 'workflow_state', 'start_at', 'end_at', 'term', 'enrollments', 'total_students', 'time_zone', 'public_description'],
   ASSIGN_FIELDS: ['id', 'name', 'due_at', 'lock_at', 'unlock_at', 'points_possible', 'grading_type', 'submission_types', 'html_url', 'has_submitted_submissions', 'published', 'assignment_group_id', 'omit_from_final_grade', 'allowed_attempts', 'submission', 'score_statistics', 'is_quiz_assignment', 'is_quiz_lti_assignment'],
   SUB_FIELDS: ['id', 'assignment_id', 'user_id', 'submitted_at', 'score', 'grade', 'entered_score', 'entered_grade', 'workflow_state', 'late', 'missing', 'excused', 'attempt', 'seconds_late', 'points_deducted', 'grade_matches_current_submission', 'submission_type', 'preview_url', 'html_url', 'attachments', 'rubric_assessment'],

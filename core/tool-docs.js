@@ -153,6 +153,10 @@ export const TOOL_DOCS = {
       default_credits: 'Credit hours for courses not in credits. Default 3.',
       what_if: 'Pretend grades, keyed by course ID, name or code. Each value is a letter ("B+") or a percent (88), e.g. {"Chemistry": "A-"}.',
       extra_points: 'Extra grade points for weighted GPA, keyed like credits, e.g. {"AP Biology": 1, "Honors English": 0.5}. Leave empty for an unweighted GPA.',
+      leave_out: 'Courses to leave out of the GPA, by course ID, name or code, e.g. ["Choir"].',
+      scale: 'Your school\'s own points per letter, e.g. {"A+": 4.33}. Letters you leave out keep the usual 4.0 values.',
+      earlier_gpa: 'Your GPA from earlier terms, to also get the GPA with those included. Needs earlier_credits.',
+      earlier_credits: 'Credit hours behind earlier_gpa.',
       use_final_score: 'True to use the final score, which counts missing work as zero, instead of the current score. Default false.',
     },
   },
@@ -186,7 +190,7 @@ export const TOOL_DOCS = {
   // ---- discussions ----
   list_topics: { description: 'List discussion topics in a course with unread counts and whether you must post before seeing replies. Read-only. Set only_announcements for announcements; read a thread with get_full_topic_view.' },
   get_topic: { description: 'Get one discussion topic: its prompt, author, posting rules and unread count, without the replies. Read-only. The prompt is fenced as untrusted text. Use get_full_topic_view to read the whole thread, or list_topics to find topic IDs.' },
-  get_full_topic_view: { description: 'Get an entire discussion thread, all entries and nested replies, in one request. Read-only. Much lighter on rate limits than paging through list_entries. Says how many posts are yours, and how many are left out if max_entries is reached. All participant text is fenced as untrusted.' },
+  get_full_topic_view: { description: 'Get an entire discussion thread in a course or a group, all entries and nested replies, in one request. Read-only. Much lighter on rate limits than paging through list_entries. Says how many posts are yours, and how many are left out if max_entries is reached. All participant text is fenced as untrusted.' },
   list_entries: { description: 'List top-level entries in a discussion topic, page by page. Read-only. Entry text is fenced as untrusted. Prefer get_full_topic_view to read a whole thread at once.' },
   list_entry_replies: { description: 'List the replies under one discussion entry, oldest first. Read-only. Bodies are fenced as untrusted text. To read a whole thread at once, use get_full_topic_view instead.' },
   post_entry: { description: 'Post a new top-level entry to a course discussion. Visible to the whole class. Use reply_to_entry to answer someone\'s entry.' },
@@ -240,7 +244,7 @@ export const TOOL_DOCS = {
   get_file_public_url: { description: 'Get a temporary public download link for a file that works without logging in. Read-only, but anyone with the link can download the file until it expires.' },
   download_file: { description: 'Download one Canvas file and save it to local disk. Returns the saved path and size. Get file_id from list_course_files or list_my_files.' },
   read_course_file: {
-    description: 'Read the text of a Canvas file so you can summarize it, quiz from it or answer questions about it. Read-only. Works with PDF, Word (.docx), PowerPoint (.pptx, including speaker notes), web pages and plain-text files up to 25 MB. Long files come back in parts: call again with next_offset. Scanned PDFs have no text. Get file_id from list_course_files or list_module_items.',
+    description: 'Read the text of a Canvas file so you can summarize it, quiz from it or answer questions about it. Read-only. Works with PDF, Word (.docx), PowerPoint (.pptx, including speaker notes), Excel (.xlsx), OpenDocument, RTF, e-books (.epub), Jupyter notebooks, captions, web pages and plain-text files up to 25 MB. Long files come back in parts: call again with next_offset. Scanned PDFs have no text. Get file_id from list_course_files or list_module_items.',
     params: {
       offset: 'Character to start from, for reading the next part of a long file. Use next_offset from the previous call. Default 0.',
       max_chars: 'Most characters to return in one call. Default 30000, maximum 100000.',
@@ -252,7 +256,7 @@ export const TOOL_DOCS = {
   delete_my_file: { description: 'Delete a file from your personal Canvas storage. Cannot be undone. Get file_id from list_my_files.' },
   create_folder: { description: 'Create a folder in your personal Canvas storage (not in a course). Only you can see it. Returns the new folder with its ID. Upload into it with upload_to_my_files.', params: { name: 'Folder name, e.g. "Spring notes".', parent_folder_id: 'ID of the folder to create this one inside, from list_my_files or an earlier create_folder. Omit for the top level.' } },
   list_pages: { description: 'List the wiki pages in a course with titles, URL slugs and last-updated dates. Read-only. Read one page with get_page_content using its url slug.' },
-  get_page_content: { description: 'Read a course page as plain text (converted from HTML), with its title and last-updated time. Read-only. The body is fenced as untrusted. Find page slugs with list_pages.' },
+  get_page_content: { description: 'Read a course or group page as plain text (converted from HTML), with its title and last-updated time. Without page_url it reads the home page, where many teachers keep the weekly plan. Read-only. The body is fenced as untrusted. Find page slugs with list_pages or list_group_pages.' },
   list_page_revisions: { description: 'List the edit history of one course page: revision numbers, editors and dates. Read-only. Students often cannot see page history, in which case Canvas returns a permission error. Read a revision with get_page_revision.' },
   get_page_revision: { description: 'Get the content of a course page as it was at one past revision, with the editor and date. Read-only. The body is fenced as untrusted text. Use list_page_revisions to find revision numbers, and get_page_content for the current version. Canvas returns a permission error if page history is hidden from students.' },
   list_modules: { description: 'List the modules in a course in order, with your completion state, prerequisites and unlock dates. Read-only. Use list_module_items to see what is inside a module.' },
@@ -265,7 +269,10 @@ export const TOOL_DOCS = {
   select_mastery_path: { description: 'Choose which branch to follow at a mastery path (conditional release) point in a module. Unlocks that branch\'s assignments and may not be reversible.' },
   get_module_item_sequence: { description: 'Show where a piece of content sits in its module: the previous and next items, so you can work through a module in order. Read-only.', params: { asset_type: 'Kind of content asset_id refers to. Use "ModuleItem" when asset_id is a module item ID from list_module_items.', asset_id: 'ID of that content (numeric string). For a Page, use its URL slug.' } },
   list_media_objects: { description: 'List recorded lectures and other video or audio in a course with titles and media IDs. Read-only. Get captions with get_media_captions or download_media_captions.' },
-  get_media_captions: { description: 'Get the captions (subtitles) of a recorded lecture with their languages and text. Read-only. Captions are the closest thing to a transcript; save one with download_media_captions.' },
+  get_media_captions: { description: 'Read a recorded lecture as a transcript, made from its captions, with a time every two minutes. Read-only. Long lectures come in parts: call again with next_offset. Use it to summarize a lecture; save it as a file with download_media_captions.', params: {
+      offset: 'Character to start from, for reading the next part of a long transcript. Use next_offset from the previous call. Default 0.',
+      max_chars: 'Most characters to return in one call. Default 30000, maximum 100000.',
+    } },
   download_media_captions: { description: 'Download a lecture\'s caption track and save it as a text transcript on local disk. Returns the saved path. Get media_id from list_media_objects and track_id from get_media_captions.' },
   create_content_export: { description: 'Start a course export as a .imscc Common Cartridge or a zip of files. Canvas packages it in the background; poll get_content_export with the returned ID. export_course_archive does export and download in one step.' },
   get_content_export: { description: 'Check a course export\'s status and get its download URL once Canvas has finished. Read-only. Start an export with create_content_export.' },
@@ -275,7 +282,7 @@ export const TOOL_DOCS = {
   list_collaborations: { description: 'List collaborative documents in a course (Google Docs or Microsoft 365 integrations) with titles and links. Read-only.' },
 
   // ---- groups ----
-  list_my_groups: { description: 'List the student groups you belong to across all courses, with group IDs and course. Read-only. Use the IDs with the other group tools.' },
+  list_my_groups: { description: 'List the student groups you belong to across all courses, with group IDs and course. With course_id it lists all groups of that course with their size, so you can find one to join (join_level says whether it is open). Read-only.' },
   get_group: { description: 'Get one student group: name, description, member count and the course it belongs to. Read-only. Get group_id from list_my_groups.' },
   list_group_members: { description: 'List the members of a student group with names and user IDs. Read-only. Get group_id from list_my_groups.' },
   list_group_discussions: { description: 'List discussion topics inside a group workspace with titles and unread counts. Read-only. Post to one with post_group_discussion.' },
@@ -283,7 +290,7 @@ export const TOOL_DOCS = {
   list_group_pages: { description: 'List wiki pages in a group workspace with titles and URL slugs. Read-only.' },
   post_group_discussion: { description: 'Post to a discussion inside a group workspace. Visible to your groupmates and instructors.' },
   list_group_categories: { description: 'List the group sets in a course (e.g. "Project teams"). Read-only. For teachers: Canvas usually refuses students; list_my_groups shows the groups you are in.' },
-  join_group: { description: 'Join a self-signup student group. Groupmates and instructors see that you joined.', params: { group_id: 'ID of the open group to join (numeric string).' } },
+  join_group: { description: 'Join a self-signup student group. Groupmates and instructors see that you joined.', params: { group_id: 'ID of the open group to join (numeric string). Find it with list_my_groups and the course_id.' } },
   leave_group: { description: 'Leave a student group you belong to. You lose access to its workspace.' },
   get_group_activity_stream: { description: 'Get recent activity in a group workspace: new discussion posts, files and announcements, newest first. Read-only. Text written by others is fenced as untrusted.' },
 
@@ -325,7 +332,7 @@ export const TOOL_DOCS = {
   update_notification_preference: { annotations: { destructiveHint: false, idempotentHint: true } },
 
   // ---- meta ----
-  raw_canvas_request: { description: 'Call a Canvas REST API endpoint directly, for anything the other tools don\'t cover. Requests only go to your Canvas, inside /api/v1. GET is read-only. POST, PUT and DELETE can change data: they are blocked when CANVAS_ALLOW_WRITES=false and need confirmation. Quiz-submission writes and endpoints that hand out sign-ins or tokens are always refused.', params: { max_items: 'With paginate=true, stop after this many items. Default 200.' }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false } },
+  raw_canvas_request: { description: 'Call a Canvas REST API endpoint directly, for anything the other tools don\'t cover. Requests only go to your Canvas, inside /api/v1. GET is read-only. POST, PUT and DELETE can change data: they are blocked when CANVAS_ALLOW_WRITES=false and need confirmation. Quiz-submission writes and endpoints that hand out sign-ins or tokens are always refused.', params: { max_items: 'With paginate=true, stop after this many items. Default 200.' }, annotations: { readOnlyHint: false, destructiveHint: true } },
   search_tools: { description: 'Search this server\'s tools by keyword and return matching names with one-line descriptions. Read-only, makes no Canvas calls and works before a token is set. Use it to find the right tool among the 200+ available. A search also lists matching tools the tool profile or other settings switched off, and how to turn them on.', params: { query: 'Keyword to look for in tool names and descriptions, e.g. "grade". Omit to list everything.', group: 'Optional group: identity, courses, assignments, submissions, grades, quizzes, discussions, inbox, calendar, content, groups, rubrics, search, planner, planning or meta.' } },
   test_connection: { description: 'Check the token, school URL and access end to end: identity, courses, planner, inbox and missing submissions, and report any features your school disabled. Read-only. Run this first if anything fails.' },
   get_change_log: { description: 'List what this server changed in Canvas, newest first: when, which tool, the course and item IDs, whether it went through (done, failed, cancelled or refused) and how it was confirmed. Read-only, makes no Canvas calls and works before a token is set. Use it for "what did you change in my Canvas?" It keeps IDs only, never message text. CANVAS_CHANGE_LOG=off turns recording off.', params: { limit: 'How many changes to show, newest first, 1 to 200. Default 25.' } },

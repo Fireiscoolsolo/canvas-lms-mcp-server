@@ -42,7 +42,6 @@ export default function register(ctx) {
 
   tool({
     name: 'raw_canvas_request', group: O,
-    description: 'Escape hatch: call almost any Canvas API endpoint directly, including anything this server does not wrap. GET needs no confirmation; POST/PUT/DELETE are gated by CANVAS_ALLOW_WRITES and need confirmation.',
     ...(canChange ? { confirm: (a) => a.method !== 'GET' } : { summary: true, description: 'Read any Canvas REST API address the other tools don\'t cover. Read-only: changes are switched off in this server\'s settings. Requests only go to your Canvas, inside /api/v1.' }),
     preview: async (a) => {
       canvas.check(a.method, a.path, a.params);
@@ -77,7 +76,6 @@ export default function register(ctx) {
 
   tool({
     name: 'search_tools', group: O, offline: true,
-    description: 'Search the tools this server exposes by keyword. Useful because the tool surface is large.',
     schema: { query: z.string().optional(), group: z.string().optional() },
     handler: async (a) => {
       const q = (a.query || '').trim().toLowerCase();
@@ -101,7 +99,6 @@ export default function register(ctx) {
 
   tool({
     name: 'test_connection', group: O,
-    description: 'Verify the token, base URL and permissions end to end. Run this first if anything is failing.',
     handler: async () => {
       const results = {};
       try { const me = await canvas.get('/users/self', null, { ttl: 0 }); results.identity = { ok: true, id: me.id, name: me.name }; }
@@ -125,7 +122,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_change_log', group: O, offline: true,
-    description: 'What this server changed in Canvas, newest first: when, which tool, which course or item, whether it went through, and how it was confirmed.',
     schema: { limit: z.number().int().positive().max(200).optional().describe('How many changes to show. Default 25.') },
     handler: async (a) => {
       const changes = changeLog.read(a.limit || 25).map((e) => ({ when: localize(e.at), at: e.at, tool: e.tool, outcome: e.outcome, confirmed_by: e.confirmed_by, ids: e.ids }));
@@ -140,7 +136,6 @@ export default function register(ctx) {
 
   tool({
     name: 'get_server_config', group: O, offline: true,
-    description: 'Show how this server is configured and what is enabled, without revealing the token.',
     handler: async () => ok({
       server: SERVER_NAME, version: SERVER_VERSION,
       base_url: BASE || '(unset)', api_root: API || '(unset)',

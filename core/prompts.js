@@ -6,7 +6,7 @@ import { z } from 'zod';
 /** One message to the AI. Lines that are false are left out, and the steps numbered again. */
 const say = (lines) => {
   let n = 0;
-  const text = lines.filter(Boolean).map((l) => l.replace(/^\d+\. /, () => `${n += 1}. `)).join('\n');
+  const text = [...lines, 'Answer in the language I write in.'].filter(Boolean).map((l) => l.replace(/^\d+\. /, () => `${n += 1}. `)).join('\n');
   return { messages: [{ role: 'user', content: { type: 'text', text } }] };
 };
 
@@ -247,6 +247,132 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
     '3. Group the comments into themes, such as citing sources, structure or showing your work, and say which ones keep coming up.',
     '4. For the top two themes, give one concrete thing to do differently on the next assignment.',
     'Quote the teacher\'s words where it helps, and keep it encouraging.',
+  ]));
+
+  prompt('when_are_my_exams', ['find_exams'], ['get_syllabus', 'create_personal_event'], {
+    title: 'When are my exams?',
+    description: 'Every exam, midterm, final and quiz coming up in all your courses, in order, with what is still unknown.',
+  }, () => say([
+    'When are my exams?',
+    '1. Use find_exams for all my courses.',
+    isOn('get_syllabus') && '2. For a course with no exam date, look in get_syllabus.',
+    '3. List them by date, with the course, the time, the place if it is known and how many days are left. Mark any that fall within two days of each other.',
+    '4. Say plainly which courses have no exam date in Canvas, so I can ask.',
+    isOn('create_personal_event') && '5. Offer to add them to my Canvas calendar with create_personal_event, and do it only if I say yes.',
+  ]));
+
+  prompt('make_flashcards', ['list_courses', 'list_modules', 'read_course_file', 'get_page_content'], [], {
+    title: 'Make flashcards',
+    description: 'Question and answer cards from one module\'s own files and pages, ready to paste into Anki or Quizlet.',
+    argsSchema: {
+      course: course('The course'),
+      topic: z.string().optional().describe('The module or topic. Leave empty for the most recent module.'),
+    },
+  }, ({ course: c, topic }) => say([
+    `Make flashcards for ${topic ? `"${topic}"` : 'the most recent module'} in ${c}.`,
+    '1. Find the course with list_courses and the material with list_modules.',
+    '2. Read it: files with read_course_file and pages with get_page_content.',
+    '3. Make 20 to 30 cards: one fact or idea each, a short question in front and a short answer behind.',
+    '4. Give them in a code block, one card per line, with a tab between question and answer, so I can paste them into Anki or Quizlet.',
+    'Only use what is in the course material, and list the files and pages you used below the cards.',
+  ]));
+
+  prompt('summarize_lecture', ['list_courses', 'list_modules', 'read_course_file'], ['list_media_objects', 'get_media_captions', 'get_page_content'], {
+    title: 'Summarize a lecture',
+    description: 'Key ideas, terms and likely exam points from a lecture\'s recording, slides or notes.',
+    argsSchema: {
+      course: course('The course'),
+      lecture: z.string().optional().describe('Which lecture, e.g. "Tuesday" or "Week 5". Leave empty for the latest one.'),
+    },
+  }, ({ course: c, lecture }) => say([
+    `Summarize ${lecture ? `the lecture "${lecture}"` : 'the latest lecture'} in ${c}.`,
+    '1. Find the course with list_courses and the lecture with list_modules.',
+    isOn('list_media_objects') && isOn('get_media_captions') && '2. If it was recorded, find it with list_media_objects and read the transcript with get_media_captions, all parts of it.',
+    `3. Read its slides or notes with read_course_file${isOn('get_page_content') ? ' or get_page_content' : ''}.`,
+    '4. Give me: the main ideas in the order they came, the key terms with a one-line meaning each, and what the teacher stressed or called important for the exam.',
+    'Say which parts came from the recording (with the time) and which from the slides. If you found neither, say so instead of guessing.',
+  ]));
+
+  prompt('help_me_reply', ['list_courses', 'list_topics', 'get_full_topic_view'], [], {
+    title: 'Help me reply in a discussion',
+    description: 'Reads the thread, says what is still asked of you, and suggests who to answer and what to add. You write the reply.',
+    argsSchema: {
+      course: course('The course'),
+      topic: z.string().describe('The discussion, or part of its title'),
+    },
+  }, ({ course: c, topic }) => say([
+    `Help me take part in the discussion "${topic}" in ${c}.`,
+    '1. Find the course with list_courses and the discussion with list_topics, then read it with get_full_topic_view.',
+    '2. Tell me what the teacher asks for (how many posts and replies, by when), and how many I have already written.',
+    '3. Suggest three classmates\' posts worth answering. For each, say in a line what they argue and give me two points I could add, or a question I could ask.',
+    '4. Then let me write the reply, and only help me improve my own words.',
+    'Do not post anything.',
+  ]));
+
+  prompt('where_do_i_start', ['list_missing_submissions', 'get_week_ahead'], ['grade_impact_ranking', 'send_message', 'study_plan'], {
+    title: 'I\'m behind. Where do I start?',
+    description: 'Sorts missing and upcoming work by what still counts, and gives you a realistic order to do it in.',
+  }, () => say([
+    'I am behind and don\'t know where to start.',
+    '1. Use list_missing_submissions for what I missed and get_week_ahead for what comes next.',
+    isOn('grade_impact_ranking') && '2. For the courses with the most missing work, use grade_impact_ranking to see what moves my grade most.',
+    '3. Leave out what can no longer be handed in. Sort the rest by how much it counts, how soon it is due and how long it takes, and explain the order in one line each.',
+    '4. Give me the first thing to do today, small enough to finish in an hour.',
+    isOn('study_plan') && '5. Offer to spread the rest over the next two weeks with study_plan.',
+    isOn('send_message') && '6. If late work needs a teacher\'s OK, draft a short message for me. Send it with send_message only after I say it is good.',
+    'Be kind about it and keep it short.',
+  ]));
+
+  prompt('start_of_term', ['list_courses', 'get_syllabus'], ['find_exams', 'course_contacts', 'create_personal_event', 'set_course_nickname'], {
+    title: 'Start of term',
+    description: 'Reads every syllabus and gives you exams, grading and late rules per course, and what to set up.',
+  }, () => say([
+    'Help me get ready for the new term.',
+    '1. Use list_courses, then get_syllabus for each course.',
+    '2. For each course give me: how the grade is made up, the late policy, the big projects and what to buy or install.',
+    isOn('find_exams') && '3. Use find_exams and list all exam dates together, in order.',
+    isOn('course_contacts') && '4. Use course_contacts for each teacher\'s name and office hours.',
+    '5. Point out weeks where several big things fall together, and any course whose syllabus is missing.',
+    isOn('create_personal_event') && '6. Offer to add the exams to my calendar with create_personal_event, and do it only if I say yes.',
+    isOn('set_course_nickname') && '7. If course names are long codes, offer short nicknames with set_course_nickname.',
+  ]));
+
+  prompt('group_project', ['list_my_groups', 'list_group_members'], ['list_group_files', 'list_group_discussions', 'get_full_topic_view', 'assignment_brief', 'list_assignments', 'list_upcoming_assignments'], {
+    title: 'Plan our group project',
+    description: 'Who is in your group, what is there already and what is due, with a fair split of the work.',
+    argsSchema: { project: z.string().optional().describe('The project or group name. Leave empty if you have only one.') },
+  }, ({ project }) => say([
+    `Help me plan ${project ? `the group project "${project}"` : 'my group project'}.`,
+    '1. Find the group with list_my_groups and its members with list_group_members.',
+    isOn('list_group_files') && '2. See what is there already with list_group_files.',
+    isOn('list_group_discussions') && isOn('get_full_topic_view') && '3. Read what was agreed with list_group_discussions and get_full_topic_view.',
+    isOn('assignment_brief') && `4. Find the assignment with ${findAssignment} and use assignment_brief for the due date, instructions and rubric.`,
+    '5. Split the work into parts of about the same size, one per member, with a date for each and time at the end to put it together.',
+    '6. Write a short message I can send to the group with the plan. Do not send it.',
+  ]));
+
+  prompt('peer_review', ['list_my_peer_reviews', 'assignment_brief'], ['read_course_file', 'submit_peer_review'], {
+    title: 'Do a peer review',
+    description: 'Opens the classmate\'s work you have to review and takes you through the rubric. You write the comments.',
+  }, () => say([
+    'Help me do my peer review.',
+    '1. Use list_my_peer_reviews for the reviews I owe, and ask me which one if there are several.',
+    `2. Use assignment_brief for the instructions and the rubric.${isOn('read_course_file') ? ' Read attached files with read_course_file if you can.' : ''}`,
+    '3. Take me through the rubric one criterion at a time: point me to the parts of the work that matter for it and ask what I think.',
+    '4. Put my answers together as a review that is kind and specific: what works, what to improve, one question. Use my words.',
+    isOn('submit_peer_review') && '5. Show it to me, and only after I say it is good send it with submit_peer_review.',
+    'The judgement is mine. Do not write opinions I did not give you.',
+  ]));
+
+  prompt('summary_for_parent', ['get_all_grades', 'get_week_ahead', 'list_missing_submissions'], ['recent_feedback'], {
+    title: 'Weekly summary for a parent',
+    description: 'A short, factual update on grades and work that you can read first and then send to a parent.',
+  }, () => say([
+    'Write a short weekly summary of my schoolwork that I can send to a parent.',
+    `1. Use get_all_grades for where I stand${isOn('recent_feedback') ? ' and recent_feedback with days 7 for new grades' : ''}.`,
+    '2. Use get_week_ahead for what is coming and list_missing_submissions for what is missing.',
+    '3. Write at most ten lines: grades by course, what went well, what is missing and what is due next week. Facts only, no excuses and no alarm.',
+    '4. Show it to me first. Leave out anything I ask you to.',
   ]));
 
   return list;
