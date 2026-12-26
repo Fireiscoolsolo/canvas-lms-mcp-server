@@ -253,17 +253,33 @@ export class CanvasClient {
     this.timeoutMs = timeoutMs;
     this.readTimeoutMs = readTimeoutMs; // shorter, because every other question waits behind a read
     this.cache = new Map();          // key -> { at, data }
-    this.chain = Promise.resolve();  // serialization queue
+    this.waiting = [];               // requests in the order they were asked for
+    this.running = 0;
+    this.changing = false;
     this.lastCost = null;
     this.lastRemaining = null;
     this.requestCount = 0;
   }
 
-  /** Serialize every outbound request. Parallelism is actively penalized by Canvas. */
-  enqueue(fn) {
-    const run = this.chain.then(fn, fn);
-    this.chain = run.then(() => undefined, () => undefined);
-    return run;
+  /**
+   * Requests leave in order. Canvas charges for requests that overlap, so only reads do, three at a time, and only while
+   * its last answer said there is plenty of allowance left. A change waits for what came before it and runs alone.
+   */
+  enqueue(fn, { read = false } = {}) {
+    return new Promise((resolve, reject) => {
+      this.waiting.push({ read, start: () => fn().then(resolve, reject) });
+      this.startNext();
+    });
+  }
+
+  startNext() {
+    const width = this.lastRemaining > 300 ? 3 : 1;
+    while (this.waiting.length && !this.changing && (this.running === 0 || (this.waiting[0].read && this.running < width))) {
+      const { read, start } = this.waiting.shift();
+      this.running++;
+      this.changing = !read;
+      start().finally(() => { this.running--; if (!read) this.changing = false; this.startNext(); });
+    }
   }
 
   /** True for an address on this Canvas. Only those get the token. */
@@ -367,10 +383,17 @@ export class CanvasClient {
         }
         return { res, data, link: res.headers.get('link') };
       }
-    });
+    }, { read: method === 'GET' });
   }
 
-  cacheKey(method, p, params) { return `${method} ${this.buildUrl(p, params)}`; }
+  remember(key, entry, ttl) {
+    const now = Date.now();
+    for (const [k, v] of this.cache) if (v.until <= now) this.cache.delete(k);
+    this.cache.set(key, { at: now, until: now + ttl, ...entry });
+  }
+
+  // A time window that ends "now" would make every address new, so times count to the minute here.
+  cacheKey(method, p, params) { return `${method} ${this.buildUrl(p, params).replace(/(T\d\d(?:%3A|:)\d\d)(?:%3A|:)\d\d\.\d{3}Z/g, '$1')}`; }
 
   async get(p, params, { ttl } = {}) {
     const key = this.cacheKey('GET', p, params);
@@ -380,7 +403,7 @@ export class CanvasClient {
       if (hit && Date.now() - hit.at < useTtl) return hit.data;
     }
     const { data } = await this.raw('GET', p, { params });
-    if (useTtl > 0) this.cache.set(key, { at: Date.now(), data });
+    if (useTtl > 0) this.remember(key, { data }, useTtl);
     return data;
   }
 
@@ -413,7 +436,7 @@ export class CanvasClient {
     const sliced = out.slice(0, max);
     const cut = out.length > max || (Boolean(next) && (out.length >= max || guard >= 25));
     if (cut) noteCut(sliced.length);
-    if (useTtl > 0) this.cache.set(key, { at: Date.now(), data: sliced, cut });
+    if (useTtl > 0) this.remember(key, { data: sliced, cut }, useTtl);
     return sliced;
   }
 

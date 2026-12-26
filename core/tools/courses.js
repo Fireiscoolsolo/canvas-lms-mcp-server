@@ -53,7 +53,7 @@ export default function register(ctx) {
 
   tool({
     name: 'course_contacts', group: B,
-    description: 'Who to contact in a course and when: the teachers and TAs (with the user IDs send_message needs), office hours found in the syllabus, and office-hour or advising sign-up slots. Read-only.',
+    description: 'Who to contact in a course and when: the teachers and TAs (with their user IDs), office hours found in the syllabus, and office-hour or advising sign-up slots. Read-only.',
     schema: { course_id: COURSE },
     handler: async (a) => {
       const course = await canvas.get(`/courses/${a.course_id}`, { include: ['syllabus_body'] });

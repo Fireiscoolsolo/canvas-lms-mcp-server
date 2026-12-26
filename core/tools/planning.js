@@ -80,11 +80,10 @@ export default function register(ctx) {
       const inbox = await part.read('inbox', unreadCount);
       const convos = await part.read('inbox', () => canvas.paginate('/conversations', { scope: 'unread' }, { max: 20, ttl: 30000 }));
       const news = await part.read('announcements', () => unreadAnnouncements(courses));
-      const unreadTopics = [];
-      for (const c of courses) {
+      const unreadTopics = (await Promise.all(courses.map(async (c) => {
         const tops = await part.read(`discussions in ${c.name}`, () => canvas.paginate(`/courses/${c.id}/discussion_topics`, { filter_by: 'unread' }, { max: 40 }), []);
-        for (const t of tops) if (t.unread_count > 0 || t.read_state === 'unread') unreadTopics.push({ course: c.name, course_id: c.id, topic_id: t.id, title: t.title, unread: t.unread_count, last_reply_at: t.last_reply_at });
-      }
+        return tops.filter((t) => t.unread_count > 0 || t.read_state === 'unread').map((t) => ({ course: c.name, course_id: c.id, topic_id: t.id, title: t.title, unread: t.unread_count, last_reply_at: t.last_reply_at }));
+      }))).flat();
       return ok(omitEmpty({
         could_not_check: [...(part.list() || []), ...refusedPart(news?.refused || [])],
         unread_inbox_count: inbox?.unread_count ?? null,
@@ -299,8 +298,9 @@ export default function register(ctx) {
       const names = new Map(courses.map((c) => [String(c.id), c.name]));
       const seenIn = new Map(); // course id -> titles and days already listed, so a calendar copy isn't listed twice
       const exams = [];
-      for (const [i, c] of courses.entries()) {
-        progress(i, courses.length + 1, `Looking for exams in ${c.name || c.id}`);
+      let started = 0;
+      await Promise.all(courses.map(async (c) => {
+        progress(started++, courses.length + 1, `Looking for exams in ${c.name || c.id}`);
         const all = await part.read(`assignments in ${c.name}`, () => canvas.paginate(`/courses/${c.id}/assignments`, { per_page: 100 }, { max: 400, ttl: 300000 }), []);
         const groups = await part.read(`grade weights in ${c.name}`, () => canvas.paginate(`/courses/${c.id}/assignment_groups`, null, { max: 50, ttl: 300000 }), []);
         const quizzes = await canvas.paginate(`/courses/${c.id}/quizzes`, null, { max: 100, ttl: 300000 }).catch(() => []);
@@ -335,7 +335,7 @@ export default function register(ctx) {
           seen.add(`${String(q.title).toLowerCase()}|${q.due_at.slice(0, 10)}`);
           exams.push(omitEmpty({ course: c.name, course_id: c.id, title: q.title, kind: 'quiz', when: localize(q.due_at), due_at: q.due_at, in: relativeDue(q.due_at), points_possible: q.points_possible, time_limit_minutes: q.time_limit, why: [`its quiz name says "${word}"`], url: q.html_url }));
         }
-      }
+      }));
       progress(courses.length, courses.length + 1, 'Checking course calendars');
       const events = await part.read('course calendars', () => calendarEvents({ from: today(), to: addDays(today(), days), courseIds: courses.map((c) => c.id), ttl: 300000 }), []);
       for (const e of events) {

@@ -252,7 +252,7 @@ All settings are environment variables in `.env`. See [`.env.example`](.env.exam
 | `CANVAS_MCP_TUNNEL` | | `ngrok` | `ngrok`, `cloudflared`, or `none` if you route the address yourself |
 | `CANVAS_MCP_CLOUDFLARED_TOKEN` | | — | Tunnel token from the Cloudflare dashboard |
 | `CANVAS_MCP_FAILOVER_SECONDS` | | `50`, or `330` on ngrok | How long the serving computer can be silent before another takes over. Every check counts towards ngrok's free limit of 20,000 requests a month, so go lower only on a paid plan or Cloudflare |
-| `CANVAS_ALLOW_WRITES` | | `true` | `false` (or `0`, `no`, `off`) = nothing in Canvas can change. A value it can't read stops the server |
+| `CANVAS_ALLOW_WRITES` | | `true` | `personal` = only changes nobody else sees, such as planner notes and marking as read. `false` (or `0`, `no`, `off`) = nothing in Canvas can change. A value it can't read stops the server |
 | `CANVAS_PROFILE` | | `full` | Which tools to turn on, by name or number: see [Tool profiles](#tool-profiles). A value it can't read stops the server |
 | `CANVAS_TOOLS` / `CANVAS_DISABLE_TOOLS` | | all / — | Only these tool groups or tools, or leave these out |
 | `CANVAS_CACHE_TTL` | | `60` | Response cache time in seconds |

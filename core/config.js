@@ -4,7 +4,8 @@
 //   CANVAS_API_TOKEN_FILE  Or: path to a file that holds only the token
 //   CANVAS_TOKEN_STORE     Or: "keychain" to read it from Windows Credential Manager / macOS Keychain / secret-tool
 //   CANVAS_BASE_URL        e.g. https://yourschool.instructure.com (with or without /api/v1)
-//   CANVAS_ALLOW_WRITES    false (or 0, no, off) removes every tool that changes Canvas. Default: true
+//   CANVAS_ALLOW_WRITES    false (or 0, no, off) removes every tool that changes Canvas. personal keeps only the changes
+//                          nobody else sees (planner notes, stars, marking as read). Default: true
 //   CANVAS_PROFILE         Which tools to turn on, by name or number (core/profiles.js). Default: full, every tool
 //   CANVAS_TOOLS           Only these groups or tool names, comma-separated, e.g. "grades,planning,whoami"
 //   CANVAS_DISABLE_TOOLS   Leave out these groups or tool names, comma-separated
@@ -33,6 +34,9 @@ export function resolveToken(env = process.env, options = {}) {
   return found;
 }
 
+/** The values of CANVAS_TOKEN_STORE that mean the password store. */
+export const STORE_NAMES = /^(keychain|keyring|credential-?manager|os)$/i;
+
 function findToken(env, { readStore = readStoredToken } = {}) {
   if (env.CANVAS_API_TOKEN) return { token: String(env.CANVAS_API_TOKEN).trim(), tokenSource: 'env' };
   if (env.CANVAS_API_TOKEN_FILE) {
@@ -43,7 +47,7 @@ function findToken(env, { readStore = readStoredToken } = {}) {
       return { token: '', tokenSource: 'file', tokenError: `Couldn't read CANVAS_API_TOKEN_FILE (${env.CANVAS_API_TOKEN_FILE}): ${e.code || e.message}` };
     }
   }
-  if (/^(keychain|keyring|credential-?manager|os)$/i.test(String(env.CANVAS_TOKEN_STORE || ''))) {
+  if (STORE_NAMES.test(String(env.CANVAS_TOKEN_STORE || ''))) {
     try {
       const token = readStore();
       return token ? { token, tokenSource: 'keychain' } : { token: '', tokenSource: 'keychain', tokenError: `No Canvas token is saved in ${storeName()}. Run: npx canvas-lms-mcp-local setup` };
@@ -67,14 +71,16 @@ const NO = new Set(['false', '0', 'no', 'off']);
 function readLimits(env) {
   const problems = [];
   const writes = String(env.CANVAS_ALLOW_WRITES ?? '').trim().toLowerCase();
-  const writesOn = blank(env.CANVAS_ALLOW_WRITES) || YES.has(writes);
-  if (!writesOn && !NO.has(writes)) problems.push(`CANVAS_ALLOW_WRITES is set to "${env.CANVAS_ALLOW_WRITES}", which this server can't read. Use true or false.`);
+  const personal = writes === 'personal';
+  const writesOn = blank(env.CANVAS_ALLOW_WRITES) || YES.has(writes) || personal;
+  if (!writesOn && !NO.has(writes)) problems.push(`CANVAS_ALLOW_WRITES is set to "${env.CANVAS_ALLOW_WRITES}", which this server can't read. Use true, personal or false.`);
   const chosen = resolveProfile(env.CANVAS_PROFILE);
   if (!chosen) problems.push(`CANVAS_PROFILE is set to "${env.CANVAS_PROFILE}", which this server can't read. Use one name or number: ${profileChoices()}.`);
   const profile = chosen || profileById(FALLBACK_PROFILE);
   return {
     allowWrites: writesOn && profile.writes,
     writesSetting: writesOn,
+    personalOnly: personal && profile.writes,
     profile: profile.id,
     profileNumber: profile.number,
     profileTitle: profile.title,
@@ -98,7 +104,7 @@ function readTimeZone(env) {
  * usual one, because AI apps start this server from a folder nobody chose.
  */
 function downloadFolder(wanted, usual) {
-  const full = String(wanted || usual || '').trim().replace(/^~(?=$|[\\/])/, () => os.homedir());
+  const full = String((blank(wanted) ? '' : wanted) || usual || '').trim().replace(/^~(?=$|[\\/])/, () => os.homedir());
   return full && path.resolve(usual ? path.dirname(usual) : '.', full);
 }
 

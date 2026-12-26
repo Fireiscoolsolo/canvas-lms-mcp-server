@@ -118,12 +118,12 @@ export default function register(ctx) {
       const courses = a.course_id ? [await canvas.get(`/courses/${a.course_id}`, null, { ttl: 300000 })] : await activeCourses();
       const part = parts();
       const waiting = [];
-      for (const c of courses) {
+      await Promise.all(courses.map(async (c) => {
         for (const s of await part.read(c.name, () => canvas.paginate(`/courses/${c.id}/students/submissions`, { student_ids: ['self'], include: ['assignment'], per_page: 100 }, { max: 300, ttl: 60000 }), [])) {
           if (!s.submitted_at || s.excused || (s.score ?? s.grade ?? null) !== null) continue;
           waiting.push(omitEmpty({ course: c.name, course_id: c.id, assignment: s.assignment?.name, assignment_id: s.assignment?.id || s.assignment_id, submitted_at: s.submitted_at, submitted: friendly(s.submitted_at), points_possible: s.assignment?.points_possible }));
         }
-      }
+      }));
       waiting.sort((x, y) => new Date(x.submitted_at) - new Date(y.submitted_at));
       return ok(omitEmpty({ count: waiting.length, could_not_check: part.list(), waiting_for_a_grade: waiting }));
     },

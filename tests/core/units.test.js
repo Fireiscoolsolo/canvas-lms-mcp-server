@@ -173,3 +173,7 @@ test('the token can come from the environment, a file, or the password store', (
   assert.deepEqual([...cfg.tools], ['grades', 'planner']);
   assert.ok(cfg.disabled.has('inbox'));
 });
+
+test('a download folder the Claude extension left empty means the usual one', () => {
+  assert.equal(readConfig({ CANVAS_DOWNLOAD_DIR: '${user_config.download_dir}' }, { defaultDownloadDir: os.tmpdir() }).downloadDir, os.tmpdir());
+});

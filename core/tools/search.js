@@ -73,16 +73,18 @@ export default function register(ctx) {
       const active = await canvas.paginate('/courses', { enrollment_state: 'active' }, { max: 40 });
       const courses = active.slice(0, 20);
       const part = parts();
-      const all = [];
-      for (const [i, c] of courses.entries()) {
-        progress(i, courses.length, `Searching ${c.name}`);
+      let started = 0;
+      const all = (await Promise.all(courses.map(async (c) => {
+        const hits = [];
+        progress(started++, courses.length, `Searching ${c.name}`);
         const find = async (what, where, params, max) => part.read(`${what} in ${c.name}`, () => canvas.paginate(`/courses/${c.id}/${where}`, { ...params, search_term: a.query }, { max }), []);
-        const add = (type, x, title) => all.push(omitEmpty({ course: c.name, course_id: c.id, type, title, id: x.id, due_at: x.due_at, html_url: x.html_url }));
+        const add = (type, x, title) => hits.push(omitEmpty({ course: c.name, course_id: c.id, type, title, id: x.id, due_at: x.due_at, html_url: x.html_url }));
         for (const x of await find('assignments', 'assignments', {}, 30)) add('assignment', x, x.name);
         for (const x of await find('discussions', 'discussion_topics', {}, 20)) add('discussion', x, x.title);
         for (const x of await find('announcements', 'discussion_topics', { only_announcements: true }, 20)) add('announcement', x, x.title);
         for (const x of await find('files', 'files', {}, 20)) add('file', x, x.display_name);
-      }
+        return hits;
+      }))).flat();
       return ok(omitEmpty({ query: a.query, searched_courses: courses.length, courses_not_searched: active.slice(20).map((c) => c.name), could_not_check: part.list(), hit_count: all.length, hits: all.slice(0, a.limit || 60) }));
     },
   });

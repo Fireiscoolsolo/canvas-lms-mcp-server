@@ -143,17 +143,18 @@ export default function register(ctx) {
       const want = a.per_course || 3;
       const all = a.course_id ? [await canvas.get(`/courses/${a.course_id}`, null, { ttl: 300000 })] : await activeCourses(40);
       const courses = all.slice(0, 10);
-      const out = [];
-      for (const [i, c] of courses.entries()) {
-        progress(i, courses.length, `Reading modules in ${c.name || c.id}`);
+      const out = []; // by position, because the courses are read side by side
+      let started = 0;
+      await Promise.all(courses.map(async (c, i) => {
+        progress(started++, courses.length, `Reading modules in ${c.name || c.id}`);
         let modules;
         try {
           modules = await canvas.paginate(`/courses/${c.id}/modules`, { include: ['items', 'content_details'], per_page: 50 }, { max: 100, ttl: 300000 });
         } catch (e) {
-          out.push({ course: c.name, course_id: c.id, note: `Couldn't read modules: ${e.message}` });
-          continue;
+          out[i] = { course: c.name, course_id: c.id, note: `Couldn't read modules: ${e.message}` };
+          return;
         }
-        if (!modules.length) { out.push({ course: c.name, course_id: c.id, note: 'This course has no modules.' }); continue; }
+        if (!modules.length) { out[i] = { course: c.name, course_id: c.id, note: 'This course has no modules.' }; return; }
         modules.sort((x, y) => (x.position ?? 0) - (y.position ?? 0));
         const names = new Map(modules.map((m) => [String(m.id), m.name]));
         const done = modules.filter((m) => m.state === 'completed').length;
@@ -182,12 +183,12 @@ export default function register(ctx) {
             }));
           }
         }
-        out.push(omitEmpty({
+        out[i] = omitEmpty({
           course: c.name, course_id: c.id, current_module: current?.name || 'All modules are done',
           modules_done: `${done} of ${modules.length}`, next,
           note: tracked ? undefined : 'This course doesn\'t track module progress, so there is nothing to tick off.',
-        }));
-      }
+        });
+      }));
       progress(courses.length, courses.length);
       const skipped = all.length - courses.length;
       return ok(fenceProse({ courses: out }, 'course modules'), skipped > 0 ? `Showing the first 10 of ${all.length} courses. Ask about one course for the rest.` : null);

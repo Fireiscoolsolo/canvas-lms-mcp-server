@@ -7,7 +7,7 @@ import { TOOL_DOCS, documentParams, titleFor } from './tool-docs.js';
 import { CanvasError, callContext, checkStopped, hideAddresses } from './canvas-client.js';
 import { ok, fail, pick, omitEmpty, addLocalDates, pageOf, capText, trimToFit, DEFAULT_PAGE_SIZE } from './format.js';
 import { applyFence, fenceComments, fenceProse } from './text.js';
-import { profileById } from './profiles.js';
+import { profileById, profileChoices } from './profiles.js';
 
 /** The curated subset served when CANVAS_PROFILE=core. The list itself lives in core/profiles.js. */
 export const CORE_TOOLS = new Set(profileById('core').tools);
@@ -62,13 +62,14 @@ export function confirmMessage(name, preview) {
 /** How long a tool that only reads may run. Longer than the 15 minutes a confirmation question waits for an answer. */
 export const TOOL_TIMEOUT_MS = 20 * 60000;
 
-export function createRegistry({ server, canvas, cfg, dates, elicitation = true, notice = () => null, missingTokenHelp = '', log = () => {}, toolTimeoutMs = TOOL_TIMEOUT_MS, changeLog = null }) {
+export function createRegistry({ server, canvas, cfg, dates, elicitation = true, notice = () => null, missingTokenHelp = '', log = () => {}, onFailure = () => {}, toolTimeoutMs = TOOL_TIMEOUT_MS, changeLog = null }) {
   const registry = [];
   const known = new Set();
   let skipped = 0;
 
   /** Failures go in the log too, so they can still be traced after the chat is gone. Hosts only, never full addresses. */
   function logFailure(name, e) {
+    onFailure({ at: new Date().toISOString(), tool: name, status: e.status, code: e.code });
     const facts = Object.entries({ step: e.step, host: e.host, code: e.code, attempts: e.attempts })
       .filter(([, v]) => v).map(([k, v]) => `${k}=${/\s/.test(v) ? `"${v}"` : v}`);
     log(`${new Date().toISOString()} tool failed: ${[name, ...facts].join(' ')}: ${hideAddresses(e.message).replace(/\s+/g, ' ').slice(0, 300)}`);
@@ -79,16 +80,54 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
   const LIMIT = z.number().int().positive().optional().describe('Max items to return');
   const PAGE = z.number().int().positive().optional().describe('Page of results');
 
+  const SWITCH = `set CANVAS_PROFILE to one name or number (${profileChoices()}) where this server's settings are (the AI app's Canvas settings, or .env for the Remote server), then restart the AI app (for Remote: canvas-lms-mcp-remote restart)`;
+
   // Every tool the settings leave out, with the reason, so search_tools can say what is switched off and how to turn it on.
   const leftOut = [];
 
-  /** Why a tool is switched off: 'profile', 'writes' (CANVAS_ALLOW_WRITES), 'disabled' (CANVAS_DISABLE_TOOLS), 'filter' (CANVAS_TOOLS), or null. */
-  function whyOff(name, group, write) {
+  /** Why a tool is switched off: 'profile', 'writes' and 'personal' (CANVAS_ALLOW_WRITES), 'disabled' (CANVAS_DISABLE_TOOLS), 'filter' (CANVAS_TOOLS), or null. */
+  function whyOff(name, group, write, confirm) {
     if (cfg.profileTools && !cfg.profileTools.has(name)) return 'profile';
     if (write && !cfg.allowWrites) return cfg.writesSetting ? 'profile' : 'writes';
+    if (write && confirm && cfg.personalOnly) return 'personal';
     if (cfg.disabled.has(name) || cfg.disabled.has(group)) return 'disabled';
     if (cfg.tools && !ALWAYS.has(name) && !cfg.tools.has(name) && !cfg.tools.has(group)) return 'filter';
     return null;
+  }
+
+  /** One plain sentence on how to turn on what the given reasons switched off. */
+  const howToSwitch = (reasons) => [
+    reasons.has('profile') && `The ${cfg.profileTitle} profile leaves some tools out: to turn them on, ${SWITCH}.`,
+    reasons.has('writes') && 'CANVAS_ALLOW_WRITES=false turns off every tool that changes Canvas.',
+    reasons.has('personal') && 'CANVAS_ALLOW_WRITES=personal turns off every change other people can see.',
+    reasons.has('disabled') && 'CANVAS_DISABLE_TOOLS leaves some out.',
+    reasons.has('filter') && 'CANVAS_TOOLS only turns on the groups and tools it names.',
+  ].filter(Boolean).join(' ');
+
+  /** What to answer when the AI calls a tool that is switched off, or null when there is no such tool. */
+  function switchedOff(name) {
+    const t = leftOut.find((x) => x.name === name);
+    return t ? fail(`${name} is switched off, so nothing was done. ${howToSwitch(new Set([t.why]))} Canvas can do this; only this server's settings say no.`) : null;
+  }
+
+  // Small models send IDs as numbers and numbers as text. A number too big to be exact is left alone, so it is refused.
+  const shapes = new Map();
+  const bare = (s) => { let t = s; while (t?.def?.innerType) t = t.def.innerType; return t?.def; };
+  function likeSchema(def, v) {
+    if (def?.type === 'string' && Number.isSafeInteger(v)) return String(v);
+    if (def?.type === 'number' && typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim())) return Number(v);
+    if (def?.type === 'boolean' && /^(true|false)$/i.test(v)) return String(v).toLowerCase() === 'true';
+    if (def?.type === 'array' && Array.isArray(v)) return v.map((x) => likeSchema(bare(def.element), x));
+    return v;
+  }
+  const fitArguments = (name, args) => Object.fromEntries(Object.entries(args || {}).map(([k, v]) => [k, likeSchema(bare(shapes.get(name)?.[k]), v)]));
+
+  /** The same text without the sentences that send the AI to a tool that is switched off. */
+  function onlyKnown(description) {
+    const off = new Set(leftOut.map((t) => t.name));
+    const kept = String(description).split(/(?<=[.;!?])\s+/).filter((s) => !(s.match(/\b[a-z]+(?:_[a-z]+)+\b/g) || []).some((w) => off.has(w)));
+    // One sentence that is all about such a tool keeps its start: "Submission ID, from get_my_submission" is still a submission ID.
+    return kept.length ? kept.join(' ').replace(/;$/, '.') : `${description.replace(/[,(\s]*\b(returned by|from|such as)\b.*$/s, '')}.`;
   }
 
   function setupProblem() {
@@ -224,13 +263,14 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
    *   preview - async (args) => what the user should see before saying yes. Also read from handler.preview
    *   offline - never calls Canvas, so it works before the token is set
    *   local   - only writes files on this computer (downloads), never changes Canvas
+   *   summary - true when `description` is the final wording, so tool-docs.js doesn't replace it
    *   output  - zod shape of the structured result; the handler must then return ok(..., { structured })
    */
-  function tool({ name, description, schema = {}, handler, preview, write = false, confirm = false, group = '', offline = false, local = false, output }) {
+  function tool({ name, description, schema = {}, handler, preview, write = false, confirm = false, group = '', offline = false, local = false, output, summary }) {
     known.add(name);
     if (group) known.add(group);
-    const doc = TOOL_DOCS[name] || {};
-    const why = whyOff(name, group, write);
+    const doc = summary ? {} : TOOL_DOCS[name] || {};
+    const why = whyOff(name, group, write, confirm);
     if (why) {
       skipped++;
       leftOut.push({ name, group, write, confirm: Boolean(confirm), description: doc.description || description, why });
@@ -250,6 +290,7 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
       desc = `${description} [NEEDS CONFIRMATION: call it once for a preview and a confirm_token, show the preview to the user, and only if they say yes call it again with the same arguments, confirm=true and that confirm_token. Apps that can ask the user directly show a confirmation instead.]`;
     }
 
+    shapes.set(name, shape);
     server.registerTool(name, {
       title: titleFor(name),
       description: desc,
@@ -352,5 +393,5 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
   /** Every tool this server has, on or off. Profile tool counts come from this, so they don't depend on other settings. */
   const catalog = () => [...registry, ...leftOut];
 
-  return { tool, get, registry, leftOut, catalog, skipped: () => skipped, unknownNames, ID, COURSE, LIMIT, PAGE };
+  return { tool, get, registry, leftOut, howToSwitch, SWITCH, switchedOff, fitArguments, onlyKnown, setupProblem, catalog, skipped: () => skipped, unknownNames, ID, COURSE, LIMIT, PAGE };
 }

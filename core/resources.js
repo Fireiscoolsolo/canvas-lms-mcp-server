@@ -6,8 +6,17 @@ import { ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
  * deps: canvas (the Canvas client), html2text, fence, dueWork, friendly, and ready() which is false while the token or address
  * is missing, so listing returns nothing instead of an error.
  */
-export function registerResources(server, { canvas, html2text, fence, ready, dueWork, friendly }) {
+export function registerResources(server, { canvas, html2text, fence, ready, setupProblem, dueWork, friendly }) {
   const activeCourses = () => canvas.paginate('/courses', { enrollment_state: 'active' }, { max: 60, ttl: 60000 });
+
+  /** Resource IDs land in a request path, so anything that isn't an ID is refused here as it is for tools. */
+  const need = (...ids) => {
+    const problem = setupProblem() || (ids.every((id) => /^[\w~:.-]+$/.test(id) && !/^\.+$/.test(id)) ? null : 'That isn\'t a Canvas ID.');
+    if (problem) throw new Error(problem);
+  };
+  const complete = {
+    course_id: async (v) => (ready() ? (await activeCourses().catch(() => [])).map((c) => String(c.id)).filter((id) => id.startsWith(v)) : []),
+  };
 
   server.registerResource(
     'syllabus',
@@ -19,9 +28,11 @@ export function registerResources(server, { canvas, html2text, fence, ready, due
           resources: courses.map((c) => ({ uri: `canvas://courses/${c.id}/syllabus`, name: `Syllabus: ${c.name}`, mimeType: 'text/plain' })),
         };
       },
+      complete,
     }),
     { title: 'Course syllabus', description: 'The syllabus page of one of your courses, as text.', mimeType: 'text/plain' },
     async (uri, { course_id: id }) => {
+      need(id);
       const c = await canvas.get(`/courses/${id}`, { include: ['syllabus_body'] });
       const body = c.syllabus_body
         ? fence(html2text(c.syllabus_body), `syllabus: ${c.name}`)
@@ -47,9 +58,11 @@ export function registerResources(server, { canvas, html2text, fence, ready, due
             })),
         };
       },
+      complete,
     }),
     { title: 'Assignment', description: 'One assignment with its instructions, due date, points and your submission status. Lists what is due in the next 14 days.', mimeType: 'text/plain' },
     async (uri, { course_id: courseId, assignment_id: assignmentId }) => {
+      need(courseId, assignmentId);
       const a = await canvas.get(`/courses/${courseId}/assignments/${assignmentId}`, { include: ['submission'] });
       const s = a.submission || {};
       const status = s.excused ? 'excused' : s.workflow_state === 'graded' && s.score == null && !s.grade ? "graded, but your teacher hasn't released the grade yet" : s.workflow_state === 'graded' ? `graded: ${s.score ?? ''}${a.points_possible ? `/${a.points_possible}` : ''}`
