@@ -238,8 +238,9 @@ test('alerts go to Telegram, Slack, Teams and Pushover too', async () => {
 
 test('startup service files run the supervisor with a rotating log', () => {
   const unit = systemdUnit({ dir: '/home/a/canvas', node: '/usr/bin/node', cli: '/opt/c/cli.js' });
-  assert.match(unit, /WorkingDirectory=\/home\/a\/canvas\nExecStart=\/usr\/bin\/node \/opt\/c\/cli\.js start --log-file supervisor\.log/);
+  assert.match(unit, /WorkingDirectory=\/home\/a\/canvas\nExecStart="\/usr\/bin\/node" "\/opt\/c\/cli\.js" start --log-file supervisor\.log/);
   assert.match(unit, /Restart=on-failure/);
+  assert.match(systemdUnit({ dir: '/home/ana/my tools 100%', node: '/n', cli: '/home/ana/my tools 100%/cli.js' }), /WorkingDirectory=\/home\/ana\/my tools 100%%\nExecStart="\/n" "\/home\/ana\/my tools 100%%\/cli\.js" start/);
   const plist = launchdPlist({ dir: '/Users/a/canvas & co', node: '/opt/homebrew/bin/node', cli: '/opt/c/cli.js' });
   assert.match(plist, /<string>--log-file<\/string><string>supervisor\.log<\/string>/);
   assert.match(plist, /canvas &amp; co/);

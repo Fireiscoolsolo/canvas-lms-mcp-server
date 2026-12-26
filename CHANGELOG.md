@@ -3,6 +3,29 @@
 All notable changes to `canvas-lms-mcp-remote`. The tools are shared with the Local Edition
 ([canvas-lms-mcp-local](https://github.com/Fireiscoolsolo/canvas-lms-mcp-local)), so tool changes appear in both changelogs.
 
+## Unreleased
+
+### Upgrade
+Update every computer in your group on the same day. Sign-ins are now saved as hashes, which 1.5.0 and older can't read, so an older computer that takes over signs everyone out.
+
+### Fixed
+- **Alerts no longer go quiet when the Canvas token stops working.** After two refusals you get one alert that says so.
+- Alerts: the same grade isn't repeated when Canvas can't save what was sent; office hours, notes and announcements aren't called "not submitted yet"; a quiz and an assignment with the same number are both announced; the summary gets tomorrow right when the clocks change, and isn't sent hours late; a channel that stopped working is named in the log and on the status page.
+- Alert settings accept `10pm-7am`, `7:30am`, `12h`, `grade` and a whole ntfy address. What can't be read is named at start, by `doctor` and by `test-alert`.
+- `stop`, `restart` and `takeover` no longer get stuck after a crash. `uninstall` says when the startup service is still there. `logs` opens the log that is really used.
+- When ngrok's monthly limit is reached, `status` and `doctor` say that, instead of blaming the secret or the address.
+- A mistake in the public address, tunnel name or two-factor secret is explained before the server starts. `/mcp` at the end of the address is removed.
+- An app that lost its connection during a refresh stays signed in. Signing an app out keeps its registration, so it asks for the password again instead of failing. Apps with a secret no longer stop after 30 days.
+- A tool call in progress is finished before the server stops or hands over.
+- ngrok from the Microsoft Store is found, a Linux folder with a space in its name works, and a password with quotes in it is saved as shown.
+
+### Security
+- Tokens are saved as hashes. Calls between your computers are signed, so the cluster secret no longer travels through the tunnel. ngrok no longer keeps a readable copy of requests on the computer.
+- Sign-in and lockout alerts are on by default once an alert channel is set. Many wrong passwords from different addresses slow every try down.
+- The login page warns about look-alike letters in an app's name and says what the app will be able to do.
+- `rotate-password` restarts the server before it signs everyone out, so the old password can't be used in between. Only the last three copies of `.env` are kept.
+- Requests from websites you haven't allowed are refused, and error pages never show file paths.
+
 ## 1.5.0
 
 ### New

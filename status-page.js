@@ -49,7 +49,7 @@ export function dashboardPage(s, csrf, fmt = (t) => (t ? new Date(t).toLocaleStr
   const tokenLine = days === undefined || days === null ? '<span class="muted">expiry unknown (your school hides it)</span>'
     : days < 0 ? '<span class="err">expired</span>' : `<span class="${days <= 7 ? 'warn' : 'ok'}">expires ${esc(fmt(s.token.expires_at))} (${days} day${days === 1 ? '' : 's'})</span>`;
   const sessions = (s.sessions || []).map((x) => `<tr><td>${esc(x.app)}</td><td>${x.signed_in ? '<span class="ok">signed in</span>' : '<span class="muted">not signed in</span>'}</td><td>${esc(fmt(x.last_used || x.registered)) || '<span class="muted">never</span>'}</td>
-<td><form method="POST" action="/status/sessions/${encodeURIComponent(x.client_id)}/sign-out" data-app="${esc(x.app)}"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out</button></form></td></tr>`).join('');
+<td>${x.signed_in ? `<form method="POST" action="/status/sessions/${encodeURIComponent(x.client_id)}/sign-out" data-app="${esc(x.app)}"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Sign out</button></form>` : ''}</td></tr>`).join('');
   const logins = (s.logins || []).map((l) => `<tr><td>${esc(fmt(l.at))}</td><td>${l.ok ? '<span class="ok">signed in</span>' : `<span class="err">${esc(l.reason || 'failed')}</span>`}</td><td>${esc(l.app || '')}</td><td>${esc(l.ip || '')}</td></tr>`).join('');
   const cluster = (s.cluster || []).map((m) => `<tr><td>${esc(m.hostname)}${m.self ? ' <span class="muted">(this one)</span>' : ''}</td><td>${m.state === 'active' ? '<span class="ok">serving</span>' : esc(m.state)}</td><td>${esc(m.version || '')}</td><td>${esc(fmt(m.last_seen))}</td></tr>`).join('');
   const a = s.alerts || {};
@@ -63,15 +63,15 @@ export function dashboardPage(s, csrf, fmt = (t) => (t ? new Date(t).toLocaleStr
 <dt>Tunnel</dt><dd>${esc(s.tunnel)}</dd></dl></section>
 <section><h2>Canvas</h2><dl>
 <dt>School</dt><dd>${esc(s.base_url || 'not set')}</dd>
-<dt>Signed in as</dt><dd>${s.canvas_user ? esc(s.canvas_user) : '<span class="err">not connected</span>'}</dd>
+<dt>Signed in as</dt><dd>${s.canvas_slow ? '<span class="warn">Canvas isn\'t answering right now</span>' : s.canvas_user ? esc(s.canvas_user) : '<span class="err">not connected</span>'}</dd>
 <dt>Token</dt><dd>${tokenLine}</dd></dl></section>
 <section id="apps"><h2>Signed-in apps</h2>${sessions ? `<div class="wrap"><table><tr><th>App</th><th>State</th><th>Last used</th><th></th></tr>${sessions}</table></div>` : '<p class="muted">No apps have connected yet.</p>'}
-<p class="muted">Apps that never finished signing in are removed after a week, and apps unused for 90 days are signed out.</p></section>
+<p class="muted">Apps that never finished signing in are removed after a day, and apps unused for 90 days are signed out.</p></section>
 <section><h2>Recent sign-ins</h2>${logins ? `<div class="wrap"><table><tr><th>When</th><th>Result</th><th>App</th><th>From</th></tr>${logins}</table></div>` : '<p class="muted">None yet.</p>'}</section>
 <section><h2>Computers</h2>${cluster ? `<div class="wrap"><table><tr><th>Computer</th><th>Role</th><th>Version</th><th>Last heard from</th></tr>${cluster}</table></div>` : '<p class="muted">Only this computer.</p>'}</section>
 <section><h2>Phone alerts</h2><dl>
 <dt>Alerts</dt><dd>${a.on ? `<span class="ok">on</span> via ${esc((a.channels || []).join(', '))}` : '<span class="muted">off</span>'}</dd>
-${a.on ? `<dt>About</dt><dd>${esc((a.types || []).join(', '))}</dd><dt>Checks</dt><dd>every ${esc(a.every_minutes)} minutes</dd>
+${a.on ? `${a.failing?.length ? `<dt>Not arriving on</dt><dd class="err">${esc(a.failing.join('; '))}</dd>` : ''}<dt>About</dt><dd>${esc((a.types || []).join(', '))}</dd><dt>Checks</dt><dd>every ${esc(a.every_minutes)} minutes</dd>
 ${a.digest ? `<dt>Daily digest</dt><dd>${esc(a.digest)}</dd>` : ''}${a.quiet ? `<dt>Quiet hours</dt><dd>${esc(a.quiet)}</dd>` : ''}` : ''}</dl></section>
 <section><h2>Recent problems</h2>${(s.problems || []).length ? `<pre>${s.problems.map((p) => `${esc(fmt(p.at))}  ${esc(p.line)}`).join('\n')}</pre>` : '<p class="muted">Nothing has gone wrong recently.</p>'}</section>`, SIGN_OUT_PROMPT);
 }

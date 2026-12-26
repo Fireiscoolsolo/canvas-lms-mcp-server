@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import readline from 'node:readline';
+import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const PKG_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -35,14 +37,14 @@ Running it
 
 Checking on it
   canvas-lms-mcp-remote status            Is it running, which computer is serving, who is signed in
-  canvas-lms-mcp-remote logs [-f]         Show the end of supervisor.log (-f keeps following it)
+  canvas-lms-mcp-remote logs [-f]         Show the end of the log (-f keeps following it)
   canvas-lms-mcp-remote doctor            Check the settings, token, tunnel and startup service, and say how to fix problems
   canvas-lms-mcp-remote test-alert        Send a test phone alert using the alert settings in .env
 
 Security and sign-ins
   canvas-lms-mcp-remote sessions                 List signed-in apps
   canvas-lms-mcp-remote sessions sign-out <id>   Sign one app out (or: sessions sign-out-all)
-  canvas-lms-mcp-remote rotate-password          Make a new password and sign every app out
+  canvas-lms-mcp-remote rotate-password          Make a new password and sign every app out (--password asks for one of your own)
   canvas-lms-mcp-remote totp-setup | totp-off    Turn two-factor codes on or off for the login page
 
 Several computers
@@ -64,23 +66,43 @@ async function loadEnv() {
 
 /** Call the serving computer's /internal endpoint through the public address. */
 async function internal(env, pathname, method = 'GET') {
-  const base = String(env.CANVAS_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
+  const { callCluster } = await import('./cluster-auth.js');
+  const { ngrokTrouble, publicAddress } = await import('./startup-check.js');
+  const base = publicAddress(env.CANVAS_MCP_PUBLIC_URL);
   if (!base || !env.CANVAS_MCP_CLUSTER_SECRET) throw new Error('CANVAS_MCP_PUBLIC_URL and CANVAS_MCP_CLUSTER_SECRET must be set in .env.');
-  const res = await fetch(`${base}${pathname}`, { method, headers: { 'X-Cluster-Secret': env.CANVAS_MCP_CLUSTER_SECRET, 'ngrok-skip-browser-warning': '1' }, signal: AbortSignal.timeout(15000) });
+  const res = await callCluster(base, env.CANVAS_MCP_CLUSTER_SECRET, pathname, { method, signal: AbortSignal.timeout(15000) });
+  const text = await res.text();
+  const trouble = res.ok ? null : ngrokTrouble(res.headers, text);
+  if (trouble) throw new Error(trouble);
   if (res.status === 403) throw new Error('The server refused the cluster secret. CANVAS_MCP_CLUSTER_SECRET must match on every computer.');
   if (res.status === 429) throw new Error('The server is locked for this address after too many wrong cluster secrets. Fix CANVAS_MCP_CLUSTER_SECRET, wait 15 minutes and try again.');
   if (!res.ok) throw new Error(`The server answered HTTP ${res.status}. Is it running? Try "canvas-lms-mcp-remote status".`);
-  return res.json();
+  try { return JSON.parse(text); } catch { throw new Error(`Something else answers at ${base}, not this server. Check CANVAS_MCP_PUBLIC_URL.`); }
 }
 
 const readState = () => { try { return JSON.parse(fs.readFileSync(path.join(DIR, 'supervisor-state.json'), 'utf8')); } catch { return null; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const when = (t) => (t ? new Date(t).toLocaleString() : 'never');
 
+/** Whether the supervisor from the state file is still there: after a crash or a power cut the file still says "active". */
+function isRunning(s) {
+  if (!s || s.state === 'stopped') return false;
+  if (!s.pid) return true; // written by a version that didn't say
+  try { process.kill(s.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } // there, but another account's
+}
+
+/** Ask for something without showing what is typed. */
+function askHidden(question) {
+  return new Promise((resolve) => {
+    process.stdout.write(question);
+    const rl = readline.createInterface({ input: process.stdin, output: new Writable({ write: (_c, _e, done) => done() }), terminal: true });
+    rl.question('', (answer) => { rl.close(); say(); resolve(answer); });
+  });
+}
+
 /** Ask the local supervisor to stop (it watches for stop.flag) and wait until it has. */
 async function stopLocal() {
-  const s = readState();
-  if (!s || s.state === 'stopped') return false;
+  if (!isRunning(readState())) return false;
   fs.writeFileSync(path.join(DIR, 'stop.flag'), new Date().toISOString());
   for (let i = 0; i < 20; i++) {
     await sleep(1000);
@@ -91,25 +113,45 @@ async function stopLocal() {
   throw new Error(`The supervisor didn't stop within 20 seconds (it may be an older version that doesn't know "stop"). ${byHand}, then try again.`);
 }
 
+/** Restart the server from this folder through its startup service, and wait until it answers. False when it can't. */
+async function restartHere() {
+  if (!isRunning(readState())) return false;
+  const { serviceInfo, startService } = await import('./service.js');
+  const name = option('--name');
+  const svc = serviceInfo({ name });
+  if (!svc.installed || (svc.dir && path.resolve(svc.dir) !== path.resolve(DIR))) return false;
+  say('Restarting the server...');
+  await stopLocal();
+  if (!startService({ name })) return false;
+  for (let i = 0; i < 45; i++) {
+    await sleep(2000);
+    const s = readState();
+    if (s?.state === 'active' && Date.now() - Date.parse(s.since) > 15000) return true; // the tunnel had time to come up
+  }
+  return false;
+}
+
 const commands = {
   async init() {
     if (fs.existsSync(ENV_FILE)) return say(`.env already exists in ${DIR}, leaving it unchanged.`);
-    fs.copyFileSync(path.join(PKG_DIR, '.env.example'), ENV_FILE);
+    const { writePrivate } = await import('./env-file.js');
+    writePrivate(ENV_FILE, fs.readFileSync(path.join(PKG_DIR, '.env.example'), 'utf8'));
     say(`Created ${ENV_FILE}\nFill in your Canvas token, ngrok domain, password and cluster secret, then run: canvas-lms-mcp-remote\nOn Windows, the free Canvas MCP Installer Assistant can do all of this for you: https://fireiscoolsolo.github.io/canvas-lms-mcp-local/app/`);
   },
 
   async 'test-alert'() {
     await loadEnv();
     const { sendTestAlert } = await import('./alerts.js');
-    const { channels, failed } = await sendTestAlert();
+    const { channels, failed, problems } = await sendTestAlert();
     say(`Sent a test alert via ${channels.join(', ')}. Check your phone.`);
     for (const f of failed) say(`Not sent: ${f}`);
+    for (const p of problems) say(`! ${p}`);
   },
 
   async status() {
     const env = await loadEnv();
     const s = readState();
-    say(`This computer: ${s ? `${s.state} since ${when(s.since)} (version ${s.version}, tunnel ${s.tunnel})` : 'the supervisor has not run from this folder yet'}`);
+    say(`This computer: ${s && !isRunning(s) ? `not running${s.state === 'stopped' ? '' : ' (it ended without stopping properly; start it again)'}` : s ? `${s.state} since ${when(s.since)} (version ${s.version}, tunnel ${s.tunnel})` : 'the supervisor has not run from this folder yet'}`);
     try {
       const local = await fetch(`http://127.0.0.1:${env.CANVAS_MCP_PORT || 3939}/healthz`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json());
       say(`Local server: running, ${local.tools} tools${local.profile ? ` (profile ${local.profile})` : ''}`);
@@ -117,8 +159,8 @@ const commands = {
     try {
       const st = await internal(env, '/internal/status');
       say(`\nPublic address: ${st.public_url} (served by ${st.hostname}, up ${st.uptime})`);
-      say(`Canvas: ${st.canvas_user ? `signed in as ${st.canvas_user}` : 'not connected'}${st.token?.days_left != null ? `, token expires in ${st.token.days_left} days` : ''}`);
-      say(`Phone alerts: ${st.alerts.on ? `on via ${st.alerts.channels.join(', ')}` : 'off'}`);
+      say(`Canvas: ${st.canvas_slow ? 'not answering right now' : st.canvas_user ? `signed in as ${st.canvas_user}` : 'not connected'}${st.token?.days_left != null ? `, token expires in ${st.token.days_left} days` : ''}`);
+      say(`Phone alerts: ${st.alerts.on ? `on via ${st.alerts.channels.join(', ')}` : 'off'}${st.alerts.failing?.length ? ` (not arriving on ${st.alerts.failing.join('; ')})` : ''}`);
       say(`Signed-in apps: ${st.sessions.filter((x) => x.signed_in).map((x) => x.app).join(', ') || 'none'}`);
       if (st.cluster.length > 1) say(`Computers: ${st.cluster.map((m) => `${m.hostname} (${m.state})`).join(', ')}`);
       if (st.problems.length) say(`\nRecent problems:\n${st.problems.slice(-5).map((p) => `  ${when(p.at)}  ${p.line}`).join('\n')}`);
@@ -127,8 +169,8 @@ const commands = {
   },
 
   async logs() {
-    const file = path.join(DIR, 'supervisor.log');
-    if (!fs.existsSync(file)) fail(`No supervisor.log in ${DIR}.`);
+    const file = readState()?.log_file || path.resolve(DIR, process.env.CANVAS_MCP_LOG_FILE || 'supervisor.log');
+    if (!fs.existsSync(file)) fail(`There is no ${file}. The server writes a log when it is started with --log-file supervisor.log, as install-service does.${process.platform === 'linux' ? ' If you made the service yourself, try: journalctl --user -u canvas-mcp-remote' : ''}`);
     const lines = Number(option('--lines') || 60);
     say(fs.readFileSync(file, 'utf8').split('\n').slice(-lines - 1).join('\n'));
     if (!flag('-f') && !flag('--follow')) return;
@@ -158,8 +200,8 @@ const commands = {
   },
 
   async 'uninstall-service'() {
-    const { uninstallService } = await import('./service.js');
-    say(uninstallService({ name: option('--name') }) ? 'Removed the startup service.' : 'There was no startup service to remove.');
+    const { removeService } = await import('./service.js');
+    say(removeService({ name: option('--name') }));
   },
 
   async stop() {
@@ -175,9 +217,8 @@ const commands = {
 
   async uninstall() {
     await stopLocal().catch((e) => say(e.message));
-    const { uninstallService } = await import('./service.js');
-    uninstallService({ name: option('--name') });
-    say(`Stopped it and removed the startup service.\nTo remove the program: npm uninstall -g canvas-lms-mcp-remote\nYour settings folder (${DIR}) still holds .env, logins and logs; delete it when you no longer need it.\nAlso remove the Canvas connector from your AI apps, and delete the Canvas token in Canvas (Account > Settings).`);
+    const { removeService } = await import('./service.js');
+    say(`${removeService({ name: option('--name') })}\nTo remove the program: npm uninstall -g canvas-lms-mcp-remote\nYour settings folder (${DIR}) still holds .env, logins and logs; delete it when you no longer need it.\nAlso remove the Canvas connector from your AI apps, and delete the Canvas token in Canvas (Account > Settings).`);
   },
 
   async sessions() {
@@ -195,14 +236,21 @@ const commands = {
   async 'rotate-password'() {
     const env = await loadEnv();
     const { setEnvValues } = await import('./env-file.js');
-    const password = option('--password') || crypto.randomBytes(18).toString('base64url');
+    // Typed after the option it would stay in the terminal's history, so without a value it is asked for.
+    const own = flag('--password') ? option('--password') || await askHidden('New password (it stays hidden): ') : null;
+    const password = own ?? crypto.randomBytes(18).toString('base64url');
     if (password.length < 12) fail('Use a password of at least 12 characters.');
     const backup = setEnvValues(ENV_FILE, { CANVAS_MCP_PASSWORD: password });
-    let signedOut = null;
-    if (!flag('--keep-sessions')) signedOut = await internal(env, '/internal/sessions', 'DELETE').then((r) => r.signed_out).catch(() => null);
-    say(`New password saved in .env (old file backed up to ${backup}):\n\n  ${password}\n`);
-    say(signedOut === null ? 'The server wasn\'t reachable, so apps are still signed in; run "canvas-lms-mcp-remote sessions sign-out-all" once it is up.' : `Signed out ${signedOut} app(s); they will ask for the new password.`);
-    say('\nRestart the server so it uses the new password: canvas-lms-mcp-remote restart');
+    say(`New password saved in .env (old file backed up to ${backup})${own ? '.' : `:\n\n  ${password}\n`}`);
+    // The running server knows only the old password. Signing everyone out before it restarts would let someone who
+    // has that password straight back in.
+    const restarted = await restartHere();
+    const signOut = () => internal(env, '/internal/sessions', 'DELETE').then((r) => r.signed_out).catch(() => null);
+    const signedOut = flag('--keep-sessions') || !restarted ? null : await signOut();
+    if (restarted) say('Restarted the server, so the old password no longer works.');
+    else say('\nRestart the server so it uses the new password: canvas-lms-mcp-remote restart');
+    if (signedOut !== null) say(`Signed out ${signedOut} app(s); they will ask for the new password.`);
+    else if (!flag('--keep-sessions')) say('After that, sign every app out: canvas-lms-mcp-remote sessions sign-out-all');
     say('If you run this on more than one computer, put the same CANVAS_MCP_PASSWORD in each computer\'s .env (the setup app\'s Auto update can do it), or the old password keeps working when another computer takes over.');
   },
 
@@ -262,7 +310,7 @@ const commands = {
 
   async takeover() {
     const s = readState();
-    if (!s || s.state === 'stopped') fail('The supervisor isn\'t running on this computer. Start it first (canvas-lms-mcp-remote, or install-service).');
+    if (!isRunning(s)) fail('The supervisor isn\'t running on this computer. Start it first (canvas-lms-mcp-remote, or install-service).');
     if (s.state === 'active') return say('This computer is already the one serving.');
     fs.writeFileSync(path.join(DIR, 'takeover.flag'), new Date().toISOString());
     say('Asked this computer to take over. It will be serving in about 30 seconds; watch with "canvas-lms-mcp-remote logs -f".');

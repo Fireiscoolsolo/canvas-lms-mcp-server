@@ -186,6 +186,7 @@ test('reusing an old refresh token signs that sign-in out', async () => {
     const app = s.register({ client_name: 'App', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] });
     const first = await s.signIn(app);
     const second = await s.auth.provider.exchangeRefreshToken(app, first.refresh_token);
+    s.clock.now += 61000; // past the minute an app gets to ask again
     await assert.rejects(s.auth.provider.exchangeRefreshToken(app, first.refresh_token), /invalid/i);
     await assert.rejects(s.auth.provider.exchangeRefreshToken(app, second.refresh_token), /invalid/i, 'the newer refresh token stops working too');
     await assert.rejects(s.auth.provider.verifyAccessToken(second.access_token), /invalid/i, 'and so does its access token');
@@ -277,5 +278,176 @@ test('error pages from the sign-in form aren\'t cached', async () => {
     s.auth.approveHandler({ ip: '198.51.100.7', body: {} }, res);
     assert.equal(res.statusCode, 400);
     assert.equal(res.headers['Cache-Control'], 'no-store');
+  } finally { s.cleanup(); }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Staying signed in when nothing is wrong, and signed out when something is
+// ---------------------------------------------------------------------------------------------------------------
+
+const CLAUDE = { client_name: 'Claude', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] };
+const storeOf = (s) => JSON.parse(fs.readFileSync(path.join(s.dir, 'store.json'), 'utf8'));
+
+test('an app that lost the answer to a refresh can ask again for a minute', async () => {
+  const s = setup();
+  try {
+    const app = s.register(CLAUDE);
+    const first = await s.signIn(app, { scope: 'canvas' });
+    await s.auth.provider.exchangeRefreshToken(app, first.refresh_token); // this answer never arrives
+    s.clock.now += 20000;
+    const again = await s.auth.provider.exchangeRefreshToken(app, first.refresh_token);
+    assert.equal(again.scope, 'canvas');
+    await s.auth.provider.verifyAccessToken(again.access_token);
+    s.auth.revokeClient(app.client_id);
+    await assert.rejects(s.auth.provider.exchangeRefreshToken(app, first.refresh_token), /invalid/i, 'but never once it was signed out');
+  } finally { s.cleanup(); }
+});
+
+test('signing an app out keeps its registration, so it just gets the sign-in page again', async () => {
+  const s = setup();
+  try {
+    const app = s.register(CLAUDE);
+    const t = await s.signIn(app);
+    assert.equal(s.auth.revokeClient(app.client_id), true);
+    await assert.rejects(s.auth.provider.verifyAccessToken(t.access_token), /invalid/i);
+    assert.equal(s.auth.listSessions()[0].signed_in, false);
+    await s.signIn(s.auth.provider.clientsStore.getClient(app.client_id));
+
+    assert.equal(s.auth.revokeAll(), 1);
+    assert.ok(s.auth.provider.clientsStore.getClient(app.client_id));
+    assert.equal(s.auth.revokeAll(), 0, 'nobody is signed in any more');
+
+    await s.signIn(app);
+    s.clock.now += 91 * 86400000;
+    s.auth.prune();
+    assert.equal(s.auth.listSessions()[0].signed_in, false, 'signed out after 90 days without use');
+    assert.ok(s.auth.provider.clientsStore.getClient(app.client_id), 'and still able to ask for the password');
+  } finally { s.cleanup(); }
+});
+
+test('an app this server doesn\'t know gets a page that says what to do', () => {
+  const s = setup();
+  try {
+    const ask = (id) => { const res = fakeRes(); let passed = false; s.auth.unknownApp({ query: { client_id: id } }, res, () => { passed = true; }); return { ...res, passed }; };
+    const gone = ask('long-gone');
+    assert.equal(gone.statusCode, 400);
+    assert.match(visible(gone.body), /remove.*add it again/i);
+    assert.equal(ask(s.register(CLAUDE).client_id).passed, true);
+    assert.equal(ask('constructor').passed, false, 'a name every object has is not an app');
+  } finally { s.cleanup(); }
+});
+
+test('an app\'s secret never runs out, also for apps registered before', () => {
+  const s = setup();
+  try {
+    const app = s.register({ ...CLAUDE, client_secret: 'x', client_secret_expires_at: 1 });
+    assert.equal(s.auth.provider.clientsStore.getClient(app.client_id).client_secret_expires_at, 0);
+  } finally { s.cleanup(); }
+});
+
+test('handing back a refresh token, or using a code twice, ends that whole sign-in', async () => {
+  const s = setup();
+  try {
+    const app = s.register(CLAUDE);
+    const other = s.register({ ...CLAUDE, client_name: 'Other' });
+    const a = await s.signIn(app);
+    await s.auth.provider.revokeToken(other, { token: a.refresh_token });
+    await s.auth.provider.verifyAccessToken(a.access_token); // another app can't sign this one out
+    await s.auth.provider.revokeToken(app, { token: a.refresh_token });
+    await assert.rejects(s.auth.provider.verifyAccessToken(a.access_token), /invalid/i);
+
+    const code = s.codeFrom(s.approve(app));
+    const b = await s.auth.provider.exchangeAuthorizationCode(app, code);
+    await assert.rejects(s.auth.provider.exchangeAuthorizationCode(app, code), /invalid/i);
+    await assert.rejects(s.auth.provider.verifyAccessToken(b.access_token), /invalid/i);
+  } finally { s.cleanup(); }
+});
+
+test('tokens are never saved in a form someone could use', async () => {
+  const s = setup();
+  try {
+    const app = s.register(CLAUDE);
+    const t = await s.signIn(app);
+    const text = fs.readFileSync(path.join(s.dir, 'store.json'), 'utf8');
+    assert.ok(!text.includes(t.access_token) && !text.includes(t.refresh_token));
+
+    // One from an older version is converted the first time it's read, and keeps working.
+    const old = storeOf(s);
+    old.refreshTokens['plain-old-token'] = { clientId: app.client_id, scopes: [] };
+    fs.writeFileSync(path.join(s.dir, 'store.json'), JSON.stringify(old));
+    s.auth.listSessions();
+    assert.ok(!fs.readFileSync(path.join(s.dir, 'store.json'), 'utf8').includes('plain-old-token'));
+    assert.ok((await s.auth.provider.exchangeRefreshToken(app, 'plain-old-token')).access_token);
+  } finally { s.cleanup(); }
+});
+
+test('a registration has to be reasonable', () => {
+  const s = setup();
+  try {
+    const add = (meta) => () => s.register({ ...CLAUDE, ...meta });
+    assert.throws(add({ client_name: 'x'.repeat(201) }), /name/i);
+    assert.throws(add({ redirect_uris: Array.from({ length: 11 }, (_, i) => `https://a.example/${i}`) }), /return addresses/i);
+    assert.throws(add({ client_uri: `https://a.example/${'x'.repeat(5000)}` }), /too (big|long)/i);
+    assert.throws(add({ redirect_uris: ['http://plain.example/cb'] }), /https/i);
+    for (const ok of ['http://localhost:9/cb', 'http://127.0.0.1/cb', 'cursor://anysphere.cursor-mcp/oauth/callback']) add({ redirect_uris: [ok] })();
+    const sly = add({ client_name: 'App\n[supervisor] active and serving at https://evil.example' })();
+    assert.doesNotMatch(sly.client_name, /\n/);
+    assert.ok(sly.client_name.length <= 80);
+
+    s.clock.now += 25 * 3600000;
+    assert.equal(s.auth.prune().removed_apps, 4, 'nobody signed in with them for a day');
+  } finally { s.cleanup(); }
+});
+
+test('a fake Claude is caught by look-alike letters, and an app on this computer gets a word of care', async () => {
+  const s = setup();
+  try {
+    const alert = async (name, uri) => /role="alert">([^]*?)<\/p>/.exec((await s.page(s.register({ client_name: name, redirect_uris: [uri] }))).body)?.[1] || '';
+    assert.match(await alert('Cl\u0430ude', 'https://evil.example/cb'), /letters/);
+    assert.match(await alert('Clau\u200bde', 'https://evil.example/cb'), /letters|isn't Claude/);
+    assert.match(await alert('\uff23laude', 'https://evil.example/cb'), /isn't Claude/);
+    assert.equal(await alert('Блокнот', 'https://claude.ai/cb'), '', 'a name in another alphabet is fine');
+    for (const uri of ['http://localhost:4/cb', 'cursor://x/cb']) {
+      const body = visible((await s.page(s.register({ client_name: 'Claude Code', redirect_uris: [uri] }))).body);
+      assert.match(body, /only continue if you just/i, uri);
+    }
+  } finally { s.cleanup(); }
+});
+
+test('the sign-in page says what the app will be able to do', async () => {
+  const s = setup({ canDo: 'It can only read.' });
+  try { assert.match(visible((await s.page(s.register(CLAUDE))).body), /It can only read\./); } finally { s.cleanup(); }
+});
+
+test('the answer names the server it came from', () => {
+  const s = setup({ issuer: 'https://demo.example.dev/' });
+  try { assert.equal(new URL(s.approve(s.register(CLAUDE)).redirected).searchParams.get('iss'), 'https://demo.example.dev/'); } finally { s.cleanup(); }
+});
+
+test('wrong tries from many addresses slow everyone down, and are announced once', async () => {
+  const seen = [];
+  const s = setup({ onLogin: (e) => seen.push(e) });
+  try {
+    const app = s.register(CLAUDE);
+    const wait = () => { let ms = 0; s.auth.slowDown({}, {}, () => {}, (fn, t) => { ms = t; fn(); }); return ms; };
+    for (let i = 0; i < 49; i++) s.approve(app, { password: 'nope' });
+    assert.equal(wait(), 0);
+    for (let i = 0; i < 5; i++) s.approve(app, { password: 'nope' });
+    assert.ok(wait() >= 2000);
+    assert.equal(seen.filter((e) => e.flood).length, 1);
+    s.clock.now += 61 * 60000;
+    assert.equal(wait(), 0);
+  } finally { s.cleanup(); }
+});
+
+test('a flood of wrong tries never hides a real sign-in', () => {
+  const s = setup();
+  try {
+    const app = s.register(CLAUDE);
+    s.approve(app);
+    for (let i = 0; i < 260; i++) { s.clock.now += 1000; s.approve(app, { password: 'nope' }); }
+    const shown = s.auth.loginHistory(15);
+    assert.ok(shown.some((l) => l.ok), 'the sign-in is still listed');
+    assert.deepEqual(shown.map((l) => l.at), shown.map((l) => l.at).sort().reverse(), 'newest first');
   } finally { s.cleanup(); }
 });

@@ -22,21 +22,53 @@ function rig(t, env = {}) {
   const dir = tmp();
   const up = { canvas: true, phone: true };
   const sent = [];
-  const down = () => { throw new Error('Canvas answered 503'); };
+  const logged = [];
+  const down = () => { throw Object.assign(new Error('Canvas said no'), { status: up.status || 503, code: up.status === 401 ? 'TOKEN' : undefined }); };
   const canvas = {
-    get: async (p) => { if (p.includes('custom_data')) throw new Error('404'); if (!up.canvas) down(); return p === '/users/self' ? { id: '1' } : {}; },
+    get: async (p) => { if (p.includes('custom_data')) { if (up.shared) return { data: up.shared }; throw new Error('404'); } if (!up.canvas) down(); return p === '/users/self' ? { id: '1' } : {}; },
     put: async () => ({}),
     paginate: async (p) => { if (!up.canvas) down(); return p.includes('activity_stream') ? STREAM : p === '/courses' ? [{ id: '1', name: 'Biology' }] : []; },
   };
   const stateFile = path.join(dir, 'state.json');
   const alerts = startAlerts({
-    canvas, log: () => {}, baseUrl: 'https://s.example', stateFile, env: { CANVAS_ALERTS_NTFY_TOPIC: 't', CANVAS_TIMEZONE: 'UTC', ...env },
-    fetchImpl: async (_u, o) => { if (!up.phone) throw new Error('offline'); sent.push(JSON.parse(o.body)); return { ok: true }; },
+    canvas, log: (l) => logged.push(l), baseUrl: 'https://s.example', stateFile, env: { CANVAS_ALERTS_NTFY_TOPIC: 't', CANVAS_TIMEZONE: 'UTC', ...env },
+    fetchImpl: async (u, o) => { if (!up.phone) throw new Error('offline'); if (u.includes('discord')) return { ok: false, status: 404 }; sent.push(JSON.parse(o.body)); return { ok: true }; },
   });
   const state = (v) => (v ? fs.writeFileSync(stateFile, JSON.stringify(v)) : JSON.parse(fs.readFileSync(stateFile, 'utf8')));
   t.after(() => { alerts.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
-  return { alerts, up, sent, state };
+  return { alerts, up, sent, state, logged, stateFile };
 }
+
+test('a token Canvas stopped accepting is announced once, not taken for "no news"', async (t) => {
+  const r = rig(t);
+  r.state({ last_check: ago(1) });
+  Object.assign(r.up, { canvas: false, status: 401 });
+  await r.alerts.tick();
+  assert.equal(r.sent.length, 0, 'one refusal can be a hiccup');
+  for (let i = 0; i < 4; i++) await r.alerts.tick();
+  assert.deepEqual(r.sent.map((s) => s.title), ['Canvas no longer accepts your token']);
+  assert.ok(r.logged.some((l) => /no longer accepts/.test(l)));
+  r.up.canvas = true;
+  await r.alerts.tick();
+  assert.equal(r.sent.at(-1).title, 'New grade in Biology', 'and the rest carries on with a new token');
+});
+
+test('the newer of the two saved states is used, so a grade isn\'t announced twice', async (t) => {
+  const r = rig(t);
+  r.up.shared = { last_check: ago(2) }; // Canvas has an old copy and refuses to save a new one
+  await r.alerts.tick();
+  await r.alerts.tick();
+  assert.equal(r.sent.length, 1);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(r.stateFile).mode & 0o077, 0, 'it holds grades and messages');
+});
+
+test('a channel that stopped working is mentioned while another one works', async (t) => {
+  const r = rig(t, { CANVAS_ALERTS_DISCORD_WEBHOOK: 'https://discord.example/hook' });
+  r.state({ last_check: ago(1) });
+  await r.alerts.tick();
+  await r.alerts.notify({ type: 'security', title: 'x', message: 'y' });
+  assert.equal(r.logged.filter((l) => /Discord.*404/.test(l)).length, 1, 'once a day');
+});
 
 test('a grade posted while Canvas was down is announced at the next check', async (t) => {
   const r = rig(t);

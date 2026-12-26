@@ -19,6 +19,9 @@ const firstLine = (r) => String(r.stderr || r.stdout || '').trim().split('\n')[0
 export const unitFile = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user', `${UNIT}.service`);
 export const plistFile = () => path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`);
 
+const unit = (s) => String(s).replace(/%/g, '%%'); // systemd fills in %-codes
+const unitArg = (s) => `"${unit(s).replace(/[\\"]/g, '\\$&').replace(/\$/g, '$$$$')}"`; // one argument, also with a space in it
+
 export function systemdUnit({ dir, node = process.execPath, cli = CLI }) {
   return `[Unit]
 Description=Canvas MCP Remote (server, tunnel and failover)
@@ -26,8 +29,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-WorkingDirectory=${dir}
-ExecStart=${node} ${cli} start --log-file supervisor.log
+WorkingDirectory=${unit(dir)}
+ExecStart=${unitArg(node)} ${unitArg(cli)} start --log-file supervisor.log
+KillMode=mixed
 Restart=on-failure
 RestartSec=10
 
@@ -142,6 +146,18 @@ export function uninstallService({ name = TASK_NAME, platform = process.platform
   fs.rmSync(unitFile());
   run('systemctl', ['--user', 'daemon-reload']);
   return true;
+}
+
+/** Remove the startup service and say what happened, for `uninstall` and `uninstall-service`. */
+export function removeService({ name = TASK_NAME } = {}) {
+  const had = serviceInfo({ name }).installed;
+  return removalReport({ had, removed: had && uninstallService({ name }), name });
+}
+export function removalReport({ had, removed, name = TASK_NAME, platform = process.platform }) {
+  if (removed) return 'Removed the startup service.';
+  if (!had) return 'There was no startup service to remove.';
+  const byHand = { win32: `open Task Scheduler, find "${name}" and delete it`, darwin: `delete ${plistFile()}` }[platform] || `run: systemctl --user disable --now ${UNIT}`;
+  return `The startup service is still there, because the system refused to remove it. To do it by hand, ${byHand}.`;
 }
 
 /** Start the installed service now. Returns false when there is no service to start. */

@@ -21,6 +21,7 @@
     "service.js",
     "doctor.js",
     "startup-check.js",
+    "cluster-auth.js",
     "env-file.js",
     "core/",
     "Dockerfile",

@@ -10,6 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOAuthProvider, saveStoreCopy } from '../oauth-provider.js';
 import { setEnvValues } from '../env-file.js';
+import express from 'express';
+import { createFileShare } from '../file-share.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-files-'));
@@ -90,4 +92,25 @@ test('git ignores every file that holds a secret or a sign-in', { skip: spawnSyn
     const r = spawnSync('git', ['check-ignore', '-q', '--no-index', name], { cwd: ROOT });
     assert.equal(r.status, 0, `${name} should be git-ignored`);
   }
+});
+
+test('files in a folder that starts with a dot can be downloaded', async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'canvas-dot-')), '.canvas-mcp');
+  fs.mkdirSync(dir);
+  const file = path.join(dir, 'notes.txt');
+  fs.writeFileSync(file, 'hello');
+  const share = createFileShare({ publicUrl: 'http://x' });
+  const app = express();
+  app.get('/files/:key/:name', share.handler);
+  const server = await new Promise((r) => { const l = app.listen(0, '127.0.0.1', () => r(l)); });
+  try {
+    const { pathname } = new URL(share.link(file).uri);
+    const res = await fetch(`http://127.0.0.1:${server.address().port}${pathname}`);
+    assert.equal(await res.text(), 'hello');
+  } finally { server.close(); fs.rmSync(path.dirname(dir), { recursive: true, force: true }); }
+});
+
+test('every file the server is made of is in the package', () => {
+  const { files } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.deepEqual(fs.readdirSync(ROOT).filter((f) => f.endsWith('.js') && !files.includes(f)), []);
 });

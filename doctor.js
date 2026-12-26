@@ -9,7 +9,8 @@ import { matchToken, daysLeft } from './core/token-watch.js';
 import { normalizeBase } from './core/canvas-client.js';
 import { ipFamilyFrom } from './core/config.js';
 import { applyNetworkSettings, checkConnections, reportConnections } from './core/network.js';
-import { startupProblems, findTunnelProgram } from './startup-check.js';
+import { startupProblems, findTunnelProgram, isThere, ngrokTrouble, publicAddress, tunnelKind } from './startup-check.js';
+import { alertSettings } from './alerts.js';
 import { resolveProfile } from './core/profiles.js';
 
 const REQUIRED = {
@@ -53,6 +54,11 @@ export async function runDoctor({ dir, version, fetchImpl = fetch, service = ser
   const startup = startupProblems(env);
   for (const e of startup.errors) if (!reported.has(e.key)) bad(`The server won't start: ${e.message}`);
   for (const w of startup.warnings) warn(w);
+  for (const p of alertSettings(env).problems) warn(p);
+  if (process.platform !== 'win32') {
+    const open = ['.env', 'oauth-store.json'].filter((f) => { try { return fs.statSync(path.join(dir, f)).mode & 0o077; } catch { return false; } });
+    if (open.length) bad(`Other accounts on this computer can read ${open.join(' and ')}`, `Run: chmod 600 ${open.join(' ')}`);
+  }
   if (env.CANVAS_MCP_TOTP_SECRET) good('Two-factor codes are on');
   const profile = resolveProfile(env.CANVAS_PROFILE);
   if (profile) note(`Tool profile: ${profile.title} (${profile.id}). Use the same one on every computer in your group.`);
@@ -84,7 +90,7 @@ export async function runDoctor({ dir, version, fetchImpl = fetch, service = ser
   }
 
   console.log('\nTunnel:');
-  const tunnel = String(env.CANVAS_MCP_TUNNEL || 'ngrok').toLowerCase();
+  const tunnel = tunnelKind(env);
   // The same search the supervisor makes: the setting, the winget install on Windows, then PATH and the usual folders.
   const findProgram = (kind) => {
     const r = findTunnelProgram(kind, { env: { ...process.env, ...env } });
@@ -92,7 +98,7 @@ export async function runDoctor({ dir, version, fetchImpl = fetch, service = ser
     const install = { win32: `winget install ${kind === 'ngrok' ? 'ngrok.ngrok' : 'Cloudflare.cloudflared'}`, darwin: `brew install ${kind}` }[process.platform]
       || `the download page (${kind === 'ngrok' ? 'https://ngrok.com/download' : 'https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/'})`;
     if (r.how === 'missing') bad(`${kind} wasn't found`, `Install it with ${install}, or put its full path in ${setting}.`);
-    else if (r.how === 'setting' && !fs.existsSync(r.path)) bad(`${kind} wasn't found at ${r.path} (${setting})`, `Fix ${setting}, or remove it so the server looks for ${kind} itself.`);
+    else if (r.how === 'setting' && !isThere(r.path)) bad(`${kind} wasn't found at ${r.path} (${setting})`, `Fix ${setting}, or remove it so the server looks for ${kind} itself.`);
     else good(`${kind} found at ${r.path}`);
   };
   if (tunnel === 'ngrok') {
@@ -111,13 +117,13 @@ export async function runDoctor({ dir, version, fetchImpl = fetch, service = ser
     const h = await fetchImpl(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json());
     good(`Running on this computer (port ${port}, ${h.tools} tools${h.profile ? `, profile ${h.profile}` : ''}${h.version ? `, version ${h.version}` : ''})`);
   } catch { note(`Not running on this computer right now (that's fine if another computer is serving).`); }
-  const pub = String(env.CANVAS_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
+  const pub = publicAddress(env.CANVAS_MCP_PUBLIC_URL);
   if (pub) {
     try {
       const res = await fetchImpl(`${pub}/healthz`, { headers: { 'ngrok-skip-browser-warning': '1' }, signal: AbortSignal.timeout(15000) });
       const text = await res.text();
       if (res.ok && /"ok":true/.test(text)) good(`${pub} answers (the server is reachable from anywhere)`);
-      else if (/ERR_NGROK_3200/.test(text)) bad(`${pub} is offline: no computer is serving it`, 'Start the server: canvas-lms-mcp-remote (or "canvas-lms-mcp-remote restart").');
+      else if (ngrokTrouble(res.headers, text)) bad(`${pub} doesn't work right now`, ngrokTrouble(res.headers, text));
       else bad(`${pub} answered, but not like the Canvas server (HTTP ${res.status})`, 'Check CANVAS_MCP_PUBLIC_URL matches your tunnel address.');
     } catch { bad(`Couldn't reach ${pub}`, 'Check the address and that the server is running.'); }
   }

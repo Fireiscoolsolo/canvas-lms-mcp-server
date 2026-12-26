@@ -10,7 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startupProblems } from '../startup-check.js';
+import { publicAddress, startupProblems, tunnelKind } from '../startup-check.js';
 import { dashboardPage } from '../status-page.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -73,6 +73,28 @@ test('a short password warns for now instead of taking a working server offline'
   const r = startupProblems({ ...GOOD, CANVAS_MCP_PASSWORD: 'short-pass' });
   assert.deepEqual(r.errors, []);
   assert.match(r.warnings.join(' '), /12 or more/);
+});
+
+test('a mistake in the public address is caught, with the right way to write it', () => {
+  const said = (url) => startupProblems({ ...GOOD, CANVAS_MCP_PUBLIC_URL: url }).errors.map((e) => e.message).join(' ');
+  assert.match(said('demo.example.dev'), /https:\/\/demo\.example\.dev/);
+  assert.match(said('http://demo.example.dev'), /https:\/\/demo\.example\.dev/);
+  assert.match(said('https://demo.example.dev/canvas'), /https:\/\/demo\.example\.dev/);
+  assert.match(said('https://your-domain.ngrok-free.dev'), /example/);
+  assert.match(said('not an address'), /https:\/\//);
+  assert.equal(said('http://127.0.0.1:8123'), '', 'a test on this computer');
+  assert.deepEqual([publicAddress('https://demo.example.dev/mcp'), publicAddress(' https://demo.example.dev/ ')], [PUBLIC, PUBLIC]);
+  assert.equal(said('https://demo.example.dev/mcp'), '');
+});
+
+test('a two-factor secret or tunnel name nobody can read stops the server', () => {
+  assert.deepEqual(keys({ ...GOOD, CANVAS_MCP_TOTP_SECRET: 'JBSWY3DPEHPK3PX0' }), ['CANVAS_MCP_TOTP_SECRET']);
+  assert.deepEqual(keys({ ...GOOD, CANVAS_MCP_TOTP_SECRET: 'JBSWY3DPEHPK3PXP' }), []);
+  assert.deepEqual(keys({ ...GOOD, CANVAS_MCP_TUNNEL: 'tailscale' }), ['CANVAS_MCP_TUNNEL']);
+  for (const [name, kind] of [['cloudflare', 'cloudflared'], ['Cloudflared', 'cloudflared'], ['', 'ngrok'], ['NGROK', 'ngrok'], ['none', 'none']]) {
+    assert.deepEqual(keys({ ...GOOD, CANVAS_MCP_TUNNEL: name }), []);
+    assert.equal(tunnelKind({ CANVAS_MCP_TUNNEL: name }), kind);
+  }
 });
 
 test('a restrictive setting nobody can read stops the server', () => {
@@ -261,7 +283,7 @@ test('the Docker images are pinned to a version and digest', () => {
 });
 
 const HOSTILE = "x'+(document.title='XSS-RAN',event.preventDefault(),(()=>{throw 0})())+'";
-const row = (app) => ({ sessions: [{ client_id: 'c1', app, signed_in: false, registered: '2026-11-01T00:00:00Z' }] });
+const row = (app) => ({ sessions: [{ client_id: 'c1', app, signed_in: true, registered: '2026-11-01T00:00:00Z' }] });
 
 test('an app name can never become code on the status page', () => {
   for (const app of [HOSTILE, 'x" onmouseover="alert(1)', '</td><script>alert(1)</script>', "O'Brien App"]) {
@@ -335,4 +357,64 @@ test('/mcp refuses anyone who has not signed in', { timeout: 30000 }, async () =
       }
     }
   } finally { await s.stop(); }
+});
+
+test('what a stranger can send, and what they learn from it', { timeout: 40000 }, async () => {
+  const s = await start('index.js', { ...GOOD, CANVAS_MCP_ALLOWED_ORIGINS: 'https://inspector.example' });
+  try {
+    assert.ok(s.ready, s.output());
+    const base = `http://127.0.0.1:${s.port}`;
+    const mcp = (headers, body = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}') => fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers }, body });
+
+    // Other websites
+    assert.equal((await mcp({ Origin: 'https://evil.example' })).status, 403);
+    for (const Origin of [PUBLIC, 'https://inspector.example', 'http://localhost:6274', 'vscode-file://vscode-app']) assert.equal((await mcp({ Origin })).status, 401, Origin);
+
+    // The "please sign in" answer
+    const none = (await mcp({})).headers.get('www-authenticate');
+    assert.match(none, /scope="canvas"/);
+    assert.doesNotMatch(none, /error=/, 'nothing was wrong with a token that was never sent');
+    assert.match((await mcp({ Authorization: 'Bearer made-up' })).headers.get('www-authenticate'), /error="invalid_token"/);
+    assert.equal((await mcp({}, 'x'.repeat(5 * 1024 * 1024)).catch(() => ({ status: 401 }))).status, 401, 'refused before the body is read');
+
+    // Error pages
+    for (const res of [
+      await fetch(`${base}/authorize/approve`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=nonsense' }, body: 'a=b' }),
+      await fetch(`${base}/files/%ff/x`),
+    ]) {
+      const text = await res.text();
+      assert.ok(res.status >= 400);
+      assert.doesNotMatch(text, /node_modules|[A-Z]:\\|\/home\/|at .*\.js/, text);
+    }
+    assert.equal((await fetch(`${base}/authorize?client_id=constructor&redirect_uri=https://a.example`)).status, 400);
+
+    // Headers, the front page and the metadata
+    const front = await fetch(`${base}/`);
+    assert.equal(front.status, 200);
+    assert.match(await front.text(), /\/mcp/);
+    assert.equal(front.headers.get('x-powered-by'), null);
+    assert.equal(front.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(front.headers.get('strict-transport-security'), /max-age=/);
+    const meta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
+    assert.equal(meta.authorization_response_iss_parameter_supported, true);
+    assert.equal(meta.issuer, `${PUBLIC}/`);
+    assert.match(meta.registration_endpoint, /\/register$/);
+
+    const secretive = await (await fetch(`${base}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'App', redirect_uris: ['https://ok.example/cb'] }) })).json();
+    assert.equal(secretive.client_secret_expires_at, 0, 'never expires');
+  } finally { await s.stop(); }
+});
+
+test('the status answers while Canvas doesn\'t', { timeout: 40000 }, async () => {
+  const stuck = http.createServer(() => {}); // takes the question and never answers
+  await new Promise((r) => { stuck.listen(0, '127.0.0.1', r); });
+  const s = await start('index.js', { ...GOOD, CANVAS_BASE_URL: `http://127.0.0.1:${stuck.address().port}` });
+  try {
+    assert.ok(s.ready, s.output());
+    const from = Date.now();
+    const status = await (await fetch(`http://127.0.0.1:${s.port}/internal/status`, { headers: { 'X-Cluster-Secret': GOOD.CANVAS_MCP_CLUSTER_SECRET } })).json();
+    assert.ok(Date.now() - from < 8000);
+    assert.equal(status.canvas_slow, true);
+    assert.match(dashboardPage(status, 'x'), /isn't answering right now/);
+  } finally { await s.stop(); stuck.closeAllConnections(); stuck.close(); }
 });

@@ -21,6 +21,8 @@
  *   CANVAS_MCP_CLUSTER_SECRET optional  Shared secret protecting the /internal/* endpoints used by
  *                                  supervisor.js for active/standby handoff between two machines
  *                                  running this same server. Must be identical on both machines.
+ *   CANVAS_MCP_ALLOWED_ORIGINS optional  Websites that may call /mcp from a browser, separated by commas. Your own
+ *                                  address and programs on this computer always may.
  *   CANVAS_MCP_TRUST_PROXY optional Which proxies to trust for the visitor's address (rate limits).
  *                                  Default: loopback. Docker setups use "uniquelocal".
  *   CANVAS_MCP_TRANSPORT optional  "stdio" (or the --stdio flag) serves over stdin/stdout instead of
@@ -39,7 +41,7 @@
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { hostHeaderValidation, localhostHostValidation } from '@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js';
-import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { createOAuthMetadata, mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -53,7 +55,8 @@ import { createOAuthProvider, loadStore } from './oauth-provider.js';
 import { startAlerts, alertSettings, describeAlerts } from './alerts.js';
 import { createFileShare } from './file-share.js';
 import { createStatusRouter } from './status-page.js';
-import { startupProblems } from './startup-check.js';
+import { clusterRequestOk } from './cluster-auth.js';
+import { publicAddress, startupProblems, tunnelKind } from './startup-check.js';
 
 // The MCP SDK's HTTP transport uses the global crypto, which Node 18 only has behind a flag.
 if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
@@ -64,7 +67,7 @@ const DIR = process.cwd();
 const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const HOST = process.env.CANVAS_MCP_HOST || '127.0.0.1';
 const PORT = Number(process.env.CANVAS_MCP_PORT || 3939);
-const PUBLIC_URL = (process.env.CANVAS_MCP_PUBLIC_URL || '').replace(/\/+$/, '');
+const PUBLIC_URL = publicAddress(process.env.CANVAS_MCP_PUBLIC_URL);
 const MCP_PASSWORD = process.env.CANVAS_MCP_PASSWORD || '';
 const AUTH_ENABLED = Boolean(PUBLIC_URL && MCP_PASSWORD);
 const OAUTH_STORE_PATH = process.env.CANVAS_MCP_OAUTH_STORE_PATH || path.join(DIR, 'oauth-store.json');
@@ -118,28 +121,75 @@ const humanDuration = (ms) => {
 // for submit_assignment_text is well over the 100 KB Express allows by default.
 const MCP_BODY_LIMIT = '4mb';
 
+// How long a stop waits for tool calls that are being answered. Shorter than supervisor.js waits for this program.
+const FINISH_MS = 10000;
+let answering = 0;
+let listener = null;
+/** Stop taking requests, let the ones in progress finish, then exit. */
+function finish(code, last = () => {}) {
+  listener?.close();
+  const until = Date.now() + FINISH_MS;
+  setInterval(() => { if (!answering || Date.now() > until) { last(); process.exit(code); } }, 50);
+}
+
+/** The supervisor asks this program to stop, and when the supervisor is killed this one doesn't stay behind, nor the tunnel. */
+function followSupervisor() {
+  let tunnel = null;
+  process.on('message', (m) => { if (m === 'stop') finish(0); else tunnel = m?.tunnel || null; });
+  process.on('disconnect', () => finish(0, () => { if (tunnel) try { process.kill(tunnel); } catch { /* already gone */ } }));
+}
+
+const IS_MCP = /^\/mcp\/?$/i;
+
 /**
- * The SDK's createMcpExpressApp with one change: /mcp takes requests up to MCP_BODY_LIMIT, and a request that is too
- * big or isn't JSON gets a JSON-RPC error instead of Express's HTML error page.
+ * Whether a browser page from this website may call /mcp, as the MCP standard asks servers to check. Apps that aren't
+ * websites send no Origin, or one like vscode-file://, and are let through: their token decides.
  */
+const ALLOWED_ORIGINS = String(process.env.CANVAS_MCP_ALLOWED_ORIGINS || '').split(',').map((o) => o.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+function originAllowed(origin) {
+  if (!origin) return true;
+  if (origin === 'null') return AUTH_ENABLED; // a page without an address, which some desktop apps are too
+  if (!/^https?:/i.test(origin)) return true;
+  let u;
+  try { u = new URL(origin); } catch { return false; }
+  return (PUBLIC_URL && u.origin === new URL(PUBLIC_URL).origin) || ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) || ALLOWED_ORIGINS.includes(u.origin);
+}
+
+/** The SDK's createMcpExpressApp, except that /mcp reads its own body, after the sign-in check. */
 function createApp({ host, allowedHosts }) {
   const app = express();
+  app.set('env', 'production'); // or Express shows strangers file paths when something fails
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (PUBLIC_URL.startsWith('https:')) res.set('Strict-Transport-Security', 'max-age=31536000');
+    next();
+  });
   if (allowedHosts) app.use(hostHeaderValidation(allowedHosts));
   else if (['127.0.0.1', 'localhost', '::1'].includes(host)) app.use(localhostHostValidation());
   // The body is read after the Host check, so a request for the wrong host is refused without reading it.
-  app.use('/mcp', express.json({ limit: MCP_BODY_LIMIT }));
-  app.use(express.json());
+  const json = express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } }); // as sent, for its signature
+  app.use((req, res, next) => (IS_MCP.test(req.path) ? next() : json(req, res, next)));
+  return app;
+}
+
+/** The last word on every request that failed: one plain sentence, never a stack trace. */
+function answerErrors(app) {
   app.use((err, req, res, next) => {
-    if (!err || !(err.type === 'entity.too.large' || err.type === 'entity.parse.failed')) return next(err);
+    if (res.headersSent) return next(err);
     const tooBig = err.type === 'entity.too.large';
+    if (!tooBig && err.type !== 'entity.parse.failed') {
+      const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+      if (status === 500) log(`request failed: ${err.stack || err.message}`);
+      return res.status(status).type('text').send(status === 500 ? 'Something went wrong on the server. Its log says what.' : 'This request can\'t be read.');
+    }
     const message = tooBig
       ? `This request is bigger than the ${MCP_BODY_LIMIT.toUpperCase().replace('MB', ' MB')} this server accepts. Send less at once, for example a file through submit_assignment_file instead of pasting it.`
       : 'This request is not valid JSON.';
-    res.status(tooBig ? 413 : 400).json(req.path.startsWith('/mcp')
+    res.status(tooBig ? 413 : 400).json(IS_MCP.test(req.path)
       ? { jsonrpc: '2.0', id: null, error: { code: tooBig ? -32600 : -32700, message } }
       : { error: tooBig ? 'too_large' : 'invalid_json', message });
   });
-  return app;
 }
 
 function readSupervisorState() {
@@ -201,16 +251,21 @@ async function main() {
   let mcpAuthMiddleware = (_req, _res, next) => next();
 
   async function statusData() {
-    const me = await built.canvas.get('/users/self', null, { ttl: 600000 }).catch(() => null);
+    // Someone opens this to see what is wrong, so a Canvas that doesn't answer can't hold it up.
+    const slow = Symbol('slow');
+    const me = await Promise.race([
+      built.canvas.get('/users/self', null, { ttl: 600000 }).catch(() => null),
+      new Promise((r) => { setTimeout(r, 3000, slow).unref(); }),
+    ]);
     const token = tokenWatch.info();
     return {
       hostname: os.hostname(), public_url: PUBLIC_URL, version: VERSION, tools: registry.length,
       profile: cfg.profile, profile_title: cfg.profileTitle,
       started_at: START_TIME, uptime: humanDuration(Date.now() - Date.parse(START_TIME)),
-      tunnel: process.env.CANVAS_MCP_TUNNEL || 'ngrok',
-      base_url: cfg.base, canvas_user: me?.name || null,
+      tunnel: tunnelKind(process.env),
+      base_url: cfg.base, canvas_user: me?.name || null, canvas_slow: me === slow || undefined,
       token: token ? { expires_at: token.expires_at, days_left: token.expires_at ? Math.floor((Date.parse(token.expires_at) - Date.now()) / 86400000) : null } : null,
-      alerts: describeAlerts(alertSettings(process.env)),
+      alerts: { ...describeAlerts(alertSettings(process.env)), failing: alerts?.failing() || [] },
       sessions: auth ? auth.listSessions() : [],
       logins: auth ? auth.loginHistory(15) : [],
       cluster: clusterList(),
@@ -221,7 +276,9 @@ async function main() {
   /** Phone alerts about sign-ins and lockouts, when the "security" alert type is on. */
   function securityAlert(e) {
     if (!alerts) return;
-    if (e.ok) {
+    if (e.flood) {
+      alerts.notify({ type: 'security', title: 'Many wrong passwords', message: `${e.tries} wrong passwords were entered on your server in the last hour, from different places. Every try now has to wait a few seconds. If your password is short, change it to a long one.`, url: `${PUBLIC_URL}/status` }).catch(() => {});
+    } else if (e.ok) {
       alerts.notify({ type: 'security', title: 'New sign-in to your Canvas server', message: `${e.app || 'An app'} connected from ${e.ip}. If that wasn't you, open the status page, sign it out and change your password.`, url: `${PUBLIC_URL}/status` }).catch(() => {});
     } else if (e.locked) {
       alerts.notify({ type: 'security', title: 'Wrong password: address locked out', message: `Someone entered the wrong password 5 times from ${e.ip}. That address is locked out for 15 minutes.`, url: `${PUBLIC_URL}/status` }).catch(() => {});
@@ -230,24 +287,36 @@ async function main() {
 
   if (AUTH_ENABLED) {
     const resourceUrl = new URL(`${PUBLIC_URL}/mcp`);
-    auth = createOAuthProvider({ password: MCP_PASSWORD, storePath: OAUTH_STORE_PATH, historyPath: path.join(DIR, 'login-history.json'), totpSecret: TOTP_SECRET, resourceUrl: resourceUrl.href, onLogin: securityAlert, log });
-    app.use(mcpAuthRouter({
+    const issuerUrl = new URL(PUBLIC_URL);
+    const changes = registry.filter((t) => t.write && !t.local);
+    const canDo = changes.some((t) => t.confirm) ? 'It can read your courses, grades and messages, and submit work, post and send messages for you after showing a preview.'
+      : changes.length ? 'It can read your courses, grades and messages, and change things only you see, such as planner notes. It can\'t submit, post or send anything.'
+        : 'It can read your courses, grades and messages. It can\'t change anything.';
+    auth = createOAuthProvider({ password: MCP_PASSWORD, storePath: OAUTH_STORE_PATH, historyPath: path.join(DIR, 'login-history.json'), totpSecret: TOTP_SECRET, resourceUrl: resourceUrl.href, issuer: issuerUrl.href, canDo, onLogin: securityAlert, log });
+    app.get('/authorize', auth.unknownApp);
+    const routes = {
       provider: auth.provider,
-      issuerUrl: new URL(PUBLIC_URL),
+      issuerUrl,
       resourceServerUrl: resourceUrl,
       scopesSupported: ['canvas'],
       resourceName: 'Canvas LMS',
-    }));
+      clientRegistrationOptions: { clientSecretExpirySeconds: 0 }, // or apps with a secret stop working after 30 days
+    };
+    // The SDK's own answer, plus the promise that sign-in answers name this server (RFC 9207).
+    app.get('/.well-known/oauth-authorization-server', (_req, res) => {
+      res.set('Access-Control-Allow-Origin', '*').json({ ...createOAuthMetadata(routes), authorization_response_iss_parameter_supported: true });
+    });
+    app.use(mcpAuthRouter(routes));
     // The password forms are the one unthrottled surface an internet visitor
     // can hit directly — cap attempts per IP so they aren't a free online
     // brute force against the only thing gating Canvas write access.
-    const loginLimiter = rateLimit({
+    const loginLimiter = [rateLimit({
       windowMs: 15 * 60 * 1000,
       max: 10,
       standardHeaders: true,
       legacyHeaders: false,
       message: { error: 'too_many_attempts', message: 'Too many login attempts. Try again in 15 minutes.' },
-    });
+    }), (req, res, next) => auth.slowDown(req, res, next)];
     app.post('/authorize/approve', loginLimiter, express.urlencoded({ extended: true }), auth.approveHandler);
     const fmt = (t) => {
       if (!t) return '';
@@ -255,7 +324,14 @@ async function main() {
     };
     app.use('/status', createStatusRouter({ password: MCP_PASSWORD, totpSecret: TOTP_SECRET, getStatus: statusData, revokeClient: (id) => auth.revokeClient(id), checkPassword: auth.passwordAttempt, limiter: loginLimiter, fmt }));
     app.get('/files/:key/:name', files.handler);
-    mcpAuthMiddleware = requireBearerAuth({ verifier: auth.provider, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl) });
+    const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(resourceUrl);
+    const bearer = requireBearerAuth({ verifier: auth.provider, requiredScopes: ['canvas'], resourceMetadataUrl });
+    mcpAuthMiddleware = (req, res, next) => {
+      if (req.headers.authorization) return bearer(req, res, next);
+      // Nothing was wrong with a token that wasn't sent, so this only says where to sign in and what to ask for.
+      res.set('WWW-Authenticate', `Bearer scope="canvas", resource_metadata="${resourceMetadataUrl}"`);
+      res.status(401).json({ error: 'unauthorized', error_description: 'Sign in first.' });
+    };
     // Tidy sign-ins at start and once a day: expired tokens, apps that never finished signing in, unused apps.
     const tidy = () => {
       const r = auth.prune();
@@ -265,7 +341,7 @@ async function main() {
     setInterval(tidy, 86400000).unref();
     log(`OAuth enabled: issuer=${PUBLIC_URL}${TOTP_SECRET ? ' (with two-factor codes)' : ''}; status page at ${PUBLIC_URL}/status`);
   } else {
-    log('OAuth disabled (set CANVAS_MCP_PUBLIC_URL and CANVAS_MCP_PASSWORD to enable remote access)');
+    log(`OAuth disabled: nobody has to sign in, so any program or account on this computer can use your Canvas through this server${cfg.allowWrites ? ', including handing in work' : ''}. Set CANVAS_MCP_PUBLIC_URL and CANVAS_MCP_PASSWORD to turn sign-in on.`);
   }
 
   // ---------------------------------------------------------------------
@@ -278,9 +354,8 @@ async function main() {
   app.use('/internal', rateLimit({ windowMs: 15 * 60 * 1000, max: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false, message: { error: 'too_many_attempts' } }));
 
   function requireClusterSecret(req, res, next) {
-    const provided = Buffer.from(String(req.headers['x-cluster-secret'] || ''));
-    const expected = Buffer.from(CLUSTER_SECRET);
-    if (!CLUSTER_SECRET || provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+    res.set('X-Cluster-Time', String(Date.now())); // for a computer whose clock is off
+    if (!clusterRequestOk({ secret: CLUSTER_SECRET, headers: req.headers, method: req.method, path: req.originalUrl, body: req.rawBody?.toString() })) {
       return res.status(403).json({ error: 'forbidden' });
     }
     next();
@@ -332,7 +407,7 @@ async function main() {
     }
     log('received step-down request; exiting for handoff');
     res.json({ ok: true });
-    setTimeout(() => process.exit(42), 200);
+    setTimeout(() => finish(42), 200);
   });
 
   // GET opens a standalone, long-lived SSE stream for server-initiated push
@@ -343,7 +418,9 @@ async function main() {
     res.set('Allow', 'POST, DELETE');
     res.status(405).json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Method Not Allowed: server-initiated streams are not supported' } });
   });
-  app.post('/mcp', mcpAuthMiddleware, processMcp);
+  app.use('/mcp', (req, res, next) => (originAllowed(req.headers.origin) ? next()
+    : res.status(403).json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'This website may not use this server. Its owner can add it to CANVAS_MCP_ALLOWED_ORIGINS.' } })));
+  app.post('/mcp', mcpAuthMiddleware, express.json({ limit: MCP_BODY_LIMIT }), (_req, res, next) => { answering++; res.on('close', () => { answering--; }); next(); }, processMcp);
   app.delete('/mcp', mcpAuthMiddleware, processMcp);
   // Public, so the setup app and uptime checkers can see the server is up. It says nothing about your account.
   // Anyone can call this, so through the tunnel it only says the server is up. The version and whether sign-in is on
@@ -353,8 +430,12 @@ async function main() {
   app.get('/healthz', (req, res) => res.json(fromThisComputer(req)
     ? { ok: true, tools: registry.length, auth_enabled: AUTH_ENABLED, version: VERSION, profile: cfg.profile }
     : { ok: true, tools: registry.length }));
+  app.get('/', (_req, res) => res.type('text').send(`This is a Canvas MCP server, and it is running. AI apps connect to this address with /mcp at the end.${AUTH_ENABLED ? ' To see how it is doing, open /status.' : ''}\n`));
+  answerErrors(app);
 
-  app.listen(PORT, HOST, (err) => {
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => finish(0));
+  if (process.channel) followSupervisor();
+  listener = app.listen(PORT, HOST, (err) => {
     if (err) {
       log(err.code === 'EADDRINUSE'
         ? `Can't start: port ${PORT} is already used by another program, most likely an older copy of this server. Stop it (canvas-lms-mcp-remote stop, or restart the computer), or set CANVAS_MCP_PORT to another number.`

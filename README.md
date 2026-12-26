@@ -114,7 +114,7 @@ That folder is your **settings folder**. It holds your `.env`, logins and logs, 
 | `canvas-lms-mcp-remote doctor` | Check settings, token, tunnel and startup service, and say how to fix problems |
 | `canvas-lms-mcp-remote test-alert` | Send a test phone alert |
 | `canvas-lms-mcp-remote sessions [sign-out <id> \| sign-out-all \| tidy]` | List or sign out connected apps |
-| `canvas-lms-mcp-remote rotate-password` | Make a new password and sign every app out |
+| `canvas-lms-mcp-remote rotate-password` | Make a new password, restart and sign every app out. Add `--password` to type one of your own |
 | `canvas-lms-mcp-remote totp-setup` / `totp-off` | Turn two-factor codes on or off |
 | `canvas-lms-mcp-remote cluster` | List the computers in your group |
 | `canvas-lms-mcp-remote takeover` | Make this computer the one that serves |
@@ -263,6 +263,7 @@ All settings are environment variables in `.env`. See [`.env.example`](.env.exam
 | `CANVAS_MCP_HOST` / `_PORT` | | `127.0.0.1` / `3939` | Bind address |
 | `CANVAS_MCP_OAUTH_STORE_PATH` | | `./oauth-store.json` | Token store |
 | `CANVAS_MCP_NGROK_PATH` | | found by itself | Full path to ngrok, if the server can't find it (it looks in the winget install on Windows, and on `PATH` and in the Homebrew, snap and usual install folders elsewhere) |
+| `CANVAS_MCP_ALLOWED_ORIGINS` | | — | Websites that may use the server from a browser page, separated by commas. AI apps don't need this |
 | `CANVAS_MCP_TRUST_PROXY` | | `loopback` | Which proxy's visitor address to trust; Docker uses `uniquelocal` |
 | `CANVAS_MCP_TRANSPORT` | | `http` | `stdio` (or the `--stdio` flag) serves over stdin/stdout instead of HTTP. Used by directories that inspect servers. For everyday local use, see the [Local Edition](https://github.com/Fireiscoolsolo/canvas-lms-mcp-local) |
 
@@ -323,12 +324,13 @@ Apps that support MCP prompts and resources, such as Claude Desktop, show them i
 
 Because the Remote Edition keeps running in the background, it can tell you when something happens. On by default once you set a channel:
 
-- **New grades** (several at once arrive as one summary)
+- **New grades** (several of anything at once arrive as one summary)
 - **New announcements**
 - **Work due within 24 hours** that you haven't submitted yet
-- **A Canvas token that expires within 5 days**
+- **A Canvas token that expires within 5 days**, or that Canvas no longer accepts
+- **Sign-ins to your server**, and addresses locked out after wrong passwords
 
-Add any of these to `CANVAS_ALERTS` to turn them on too: `assignments` (new assignments, quizzes and discussions), `comments` (a teacher commented on your work), `inbox` (new messages), `grade_drop` (a course grade fell below `CANVAS_ALERTS_GRADE_BELOW`, default 70%) and `security` (sign-ins and lockouts on your server).
+Add any of these to `CANVAS_ALERTS` to turn them on too: `assignments` (new assignments, quizzes and discussions), `comments` (a teacher commented on your work), `inbox` (new messages) and `grade_drop` (a course grade fell below `CANVAS_ALERTS_GRADE_BELOW`, default 70%). Setting `CANVAS_ALERTS` replaces the list, so name the usual ones too: `grades,announcements,due,token,security`.
 
 **Where they go.** Add any of these to `.env`, then restart the server:
 
@@ -345,7 +347,7 @@ Add any of these to `CANVAS_ALERTS` to turn them on too: `assignments` (new assi
 
 | Setting | Default | What it does |
 |---|---|---|
-| `CANVAS_ALERTS_DIGEST` | — | One summary a day at this time, e.g. `07:30`: what's due today and tomorrow, new grades, missing work, unread messages and, in digest mode, whatever else is new |
+| `CANVAS_ALERTS_DIGEST` | — | One summary a day at this time, e.g. `07:30`: what's due today and tomorrow, new grades, missing work, unread messages and, in digest mode, whatever else is new. Skipped when the computer was off for the 6 hours after it |
 | `CANVAS_ALERTS_MODE` | `both` with a digest | `digest` sends only urgent alerts (due soon, token, security) in between digests; `instant` turns the digest off |
 | `CANVAS_ALERTS_QUIET` | — | e.g. `22:00-07:00`: alerts that can wait arrive in the morning as one summary. Due soon, token and security alerts still come through |
 | `CANVAS_ALERTS_COURSES` / `_SKIP_COURSES` | all | Only (or never) these courses, by ID or part of the name |
@@ -365,7 +367,7 @@ Only the computer that is serving sends alerts, and it remembers what it already
 - **No quiz-taking:** quiz attempt endpoints are deliberately not included, and writes to them are refused for every tool, however the address is written.
 - **Loopback only:** the server listens on `127.0.0.1`. The only way in from outside is the tunnel.
 - **It won't start open:** with a public address it refuses to start without a real password, and it refuses the example values from `.env.example`.
-- **OAuth 2.1:** login is limited to 10 attempts per 15 minutes per address, and five wrong passwords lock that address out for 15 minutes. Access tokens last 1 hour, and refresh tokens are replaced every time they're used. An old refresh token used again signs that sign-in out. Tokens meant for another server are refused. The password check takes the same time whatever you type.
+- **OAuth 2.1:** login is limited to 10 attempts per 15 minutes per address, and five wrong passwords lock that address out for 15 minutes. Access tokens last 1 hour, and refresh tokens are replaced every time they're used. An old refresh token used again more than a minute later signs that sign-in out. Tokens meant for another server are refused. The password check takes the same time whatever you type.
 - **Look-alike apps are flagged:** the login page shows where you go back to after connecting, and warns you when an app calls itself Claude or ChatGPT but would send your sign-in somewhere else.
 - **Two-factor codes (optional):** `canvas-lms-mcp-remote totp-setup` adds a code from your authenticator app to the login and status pages. Each code works once.
 - **You can see and end sign-ins:** the status page lists signed-in apps and recent sign-in attempts. Unused apps are signed out after 90 days, and `rotate-password` signs everyone out.

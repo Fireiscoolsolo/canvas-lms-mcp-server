@@ -22,13 +22,13 @@ It needs Node.js 18 or newer (22 or newer to read PDFs). Every change is tested 
 | Who | What they could try | What stops them |
 |---|---|---|
 | **Anyone who can write in your Canvas**: teachers, classmates and other users | Hide instructions in a post, page, message, file or name, hoping your AI follows them | Limits that hold whatever the AI is told. The token only goes to your Canvas. Quiz-taking, sign-in and token endpoints are refused. An ID can't change which endpoint a tool calls. Downloads stay in your download folder. Private files can't be uploaded. Changes need a preview and a one-time token. Their text is also fenced and labelled as untrusted, which helps the AI but is advice, not a wall |
-| **Someone on the internet who knows your address** | Guess your password, trick you into typing it for a look-alike app, or try the endpoints the computers use to coordinate | The server won't start with an empty or example password. Five wrong passwords lock an address out for 15 minutes, on the login and status pages alike. Two-factor codes are optional, and each works once. The login page names where your sign-in goes and warns about look-alike apps. Wrong guesses at the cluster secret are locked out too |
-| **An app you connected, or someone who copied its token** | Keep using your Canvas through the server | Access tokens last an hour. A copied refresh token used after the real app has moved on signs that sign-in out. Tokens issued for another server are refused. You can sign any app out on the status page, and `rotate-password` signs every app out |
+| **Someone on the internet who knows your address** | Guess your password, trick you into typing it for a look-alike app, or try the endpoints the computers use to coordinate | The server won't start with an empty or example password. Five wrong passwords lock an address out for 15 minutes, on the login and status pages alike. Two-factor codes are optional, and each works once. The login page names where your sign-in goes and warns about look-alike apps. After 50 wrong passwords in an hour from any mix of addresses, every try has to wait, and you get a phone alert if alerts are on. Wrong guesses at the cluster secret are locked out too |
+| **An app you connected, or someone who copied its token** | Keep using your Canvas through the server | Access tokens last an hour. A copied refresh token used more than a minute after the real app has moved on signs that sign-in out. The server saves only hashes of tokens, so a copy of its files doesn't hold a working one. Tokens issued for another server are refused. You can sign any app out on the status page, and `rotate-password` signs every app out |
 | **Mistakes** | A typo that leaves writes on when you meant them off, or a crash part way through saving the sign-ins | A setting the server can't read stops it from starting, and says what to fix. Sign-ins and secrets are saved whole or not at all |
 
 ### What it can't protect against
 - **Your AI app and the company that runs it.** They see everything the tools return, and can call any tool that is switched on. A confirmation token shows the request didn't change after the preview, not that you said yes. Keep your app's "ask before running" setting on for tools that send, submit, upload or delete. To switch tools off, use `CANVAS_DISABLE_TOOLS`, or `CANVAS_ALLOW_WRITES=false` for read-only.
-- **Your tunnel provider.** ngrok and Cloudflare end the HTTPS connection on their side before they forward it, so they could see requests and replies. Use one you trust.
+- **Your tunnel provider.** ngrok and Cloudflare end the HTTPS connection on their side before they forward it, so they could see requests and replies. Use one you trust. The cluster secret never goes through it: calls between your computers are signed instead.
 - **Anyone with your password**, and your two-factor code if it's on.
 - **The other computers in your group.** They share the cluster secret, so each one can read the sign-ins and sign apps out. Only add computers you control.
 - **Anyone or anything using the server's computer account.** Malware, or another person signed in as you, can read `.env` and `oauth-store.json`.
@@ -39,8 +39,9 @@ It needs Node.js 18 or newer (22 or newer to read PDFs). Every change is tested 
 | File | Contains |
 |---|---|
 | `.env` | Your Canvas token, connector password and cluster secret |
-| `oauth-store.json` | Login tokens for every connected device |
-| `.env.backup-*` | Older copies of `.env`, made by `rotate-password` and `totp-setup` |
+| `oauth-store.json` | Which apps are signed in, and hashes of their tokens |
+| `.env.backup-*` | The last three older copies of `.env`, made by `rotate-password`, `totp-setup` and `profile` |
+| `alerts-state.json` | Phone alerts that are waiting, with their text |
 | `login-history.json` | When and from which addresses people tried to sign in |
 | `supervisor.log` | Your hostname, school site and tunnel address |
 | `changes.jsonl`, `changes.old.jsonl` | Which courses and items the server changed in Canvas, and when (`get_change_log`). IDs only, never what you wrote. `CANVAS_CHANGE_LOG=off` turns it off |
