@@ -118,7 +118,7 @@ export function createCanvasServer({
   const state = createStateStore(stateDir);
   const changeSetting = changeLogSetting(env);
   const changeLog = createChangeLog({ dir: stateDir, on: changeSetting.on });
-  const reg = createRegistry({ server: recorder, canvas, cfg, dates, elicitation, notice: tokenWatch.notice, missingTokenHelp, log: safeLog, changeLog,
+  const reg = createRegistry({ server: recorder, canvas, cfg, dates, elicitation, listCourses: () => shared.activeCourses(), notice: tokenWatch.notice, missingTokenHelp, log: safeLog, changeLog,
     // For `doctor`, because apps throw the server's log away. Never the message: it can hold course names.
     onFailure: (f) => state.set('failures', [...(state.get('failures') || []), f].slice(-20)), ...(toolTimeoutMs ? { toolTimeoutMs } : {}) });
   const shared = createShared({ canvas, cfg, dates, fileLink, privateDirs: stateDir ? [stateDir] : [], ...(fetchImpl ? { fetchImpl } : {}), ...(downloadLimitBytes ? { downloadLimitBytes } : {}) });

@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, localize, relativeDue, iso, daysFromNow, ID, COURSE, LIMIT, ASSIGN_FIELDS, SUB_FIELDS, pick, omitEmpty, fence, html2text, friendly, dueWork, parts, activeCourses } = ctx;
+  const { tool, get, canvas, ok, localize, relativeDue, iso, daysFromNow, ID, COURSE, LIMIT, ASSIGN_FIELDS, SUB_FIELDS, pick, omitEmpty, fence, html2text, friendly, dueWork, parts, activeCourses, checkpointDates } = ctx;
 
   const C = 'assignments';
 
@@ -98,13 +98,17 @@ export default function register(ctx) {
 
   tool({
     name: 'assignment_brief', group: C,
-    description: 'Everything needed to start an assignment, in one call: the instructions as clean text, due and lock dates, how to submit, attempts, the rubric, the late policy, linked files, group and peer-review details, and your current status.',
+    description: 'Everything needed to start an assignment, in one call: the instructions as clean text, due and lock dates, how to submit, attempts, the rubric, the late policy, what the teacher says about using AI, linked files, group and peer-review details, and your current status.',
     schema: { course_id: COURSE, assignment_id: ID },
     handler: async (a) => {
-      const asg = await canvas.get(`/courses/${a.course_id}/assignments/${a.assignment_id}`, { include: ['submission', 'all_dates', 'can_submit'] });
+      const asg = await canvas.get(`/courses/${a.course_id}/assignments/${a.assignment_id}`, { include: ['submission', 'all_dates', 'can_submit', 'checkpoints'] });
       const course = await canvas.get(`/courses/${a.course_id}`, { include: ['syllabus_body'] }, { ttl: 600000 }).catch(() => null);
       const policy = await canvas.get(`/courses/${a.course_id}/late_policy`, null, { ttl: 600000 }).then((r) => r?.late_policy).catch(() => null);
       const aboutLate = policy ? [] : html2text(course?.syllabus_body || '').split(/\n+|(?<=[.!?])\s+/).filter((l) => /\b(late|deadline)\b/i.test(l)).slice(0, 4);
+      // Canvas has no setting for a teacher's AI rules, so their own sentences are shown. "AI" only in capitals, and no names people have.
+      const aboutAi = [course?.syllabus_body, asg.description].flatMap((t) => html2text(t || '').split(/\n+|(?<=[.!?])\s+/))
+        .filter((l) => /\bA\.?I\b|artificial intelligence|\bchat ?gpt\b|\bcopilot\b|\bgenerative\b|\bchatbots?\b/i.test(l.replace(/\bai\b/g, ''))).slice(0, 5);
+      const both = checkpointDates(asg);
       const linked = [...new Set([...String(asg.description || '').matchAll(/\/files\/(\d+)/g)].map((m) => m[1]))];
       const fileIds = linked.slice(0, 8);
       let closed = 0;
@@ -128,7 +132,7 @@ export default function register(ctx) {
       return ok(omitEmpty({
         assignment: asg.name, course: course?.name, url: asg.html_url,
         points_possible: asg.points_possible, grading_type: asg.grading_type,
-        due: friendly(asg.due_at) || 'no due date', due_at: asg.due_at,
+        due: friendly(asg.due_at) || (both.length ? 'in parts: see due_dates' : 'no due date'), due_at: asg.due_at, due_dates: both.length ? both : undefined,
         available_from: friendly(asg.unlock_at), closes: friendly(asg.lock_at),
         locked: asg.locked_for_user ? (asg.lock_explanation ? fence(html2text(asg.lock_explanation), 'why it is locked') : true) : undefined,
         your_status: status,
@@ -139,6 +143,7 @@ export default function register(ctx) {
         peer_reviews: asg.peer_reviews ? omitEmpty({ required: true, how_many: asg.peer_review_count, assigned_on: friendly(asg.peer_reviews_assign_at) }) : undefined,
         late_policy: describeLatePolicy(policy) || (aboutLate.length ? "Canvas doesn't show the late policy to students. The syllabus says this about late work:" : "Canvas doesn't show the late policy to students. Check the syllabus or ask your teacher."),
         syllabus_on_late_work: aboutLate.length ? fence(aboutLate.join('\n'), 'course syllabus') : undefined,
+        about_ai_use: aboutAi.length ? fence(aboutAi.join('\n'), 'what the teacher says about AI') : undefined,
         rubric: rubric.length ? rubric : undefined,
         rubric_total_points: rubric.length ? rubric.reduce((t, c) => t + Number(c.points || 0), 0) : undefined,
         linked_files: files.length ? files : undefined,

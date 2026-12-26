@@ -62,3 +62,29 @@ test('on_track_to_pass hands over the passing mark, and grade_check ranks one co
     assert.match(await said(client, 'grade_check', {}), /two lowest courses/);
   } finally { await close(); }
 });
+
+test('the study prompts read a whole module at once where that tool is on', async () => {
+  const { client, close } = await connect();
+  try {
+    for (const [name, args] of [['exam_prep', { course: 'Bio' }], ['quiz_me', { course: 'Bio' }], ['make_flashcards', { course: 'Bio' }]]) assert.match(await said(client, name, args), /read_module/, name);
+    assert.match(await said(client, 'exam_prep', { course: 'Bio' }), /couldn't read/);
+    assert.match(await said(client, 'where_do_i_start', {}), /list_open_work/);
+  } finally { await close(); }
+  const small = await connect({ env: { CANVAS_PROFILE: 'essentials' } });
+  try { assert.doesNotMatch(await said(small.client, 'quiz_me', { course: 'Bio' }), /read_module/); } finally { await small.close(); }
+});
+
+test('a dashboard, a review schedule and a way back up for one course are offered', async () => {
+  const { client, close } = await connect();
+  try {
+    const page = await said(client, 'dashboard', {});
+    assert.match(page, /get_all_grades/);
+    assert.match(page, /one page/i);
+    const review = await said(client, 'remember_it', { course: 'Bio', topic: 'Week 6' });
+    assert.match(review, /1, 3, 7, 14, 30 and 60 days/);
+    assert.match(review, /create_planner_note.*only if I say yes/s);
+    const up = await said(client, 'grade_recovery', { course: 'Bio' });
+    assert.match(up, /can still be handed in/i);
+    assert.match(up, /Bio/);
+  } finally { await close(); }
+});

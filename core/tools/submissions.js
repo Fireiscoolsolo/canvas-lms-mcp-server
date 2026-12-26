@@ -46,6 +46,7 @@ export default function register(ctx) {
     schema: {
       days: z.number().int().positive().max(120).optional().describe('How many days back to look. Default 14.'),
       course_id: COURSE.optional().describe('Only this course. Leave empty for every active course.'),
+      only_unread: z.boolean().optional().describe('True for only what you haven\'t opened in Canvas yet. Looking here doesn\'t mark it as read.'),
     },
     handler: async (a, { progress }) => {
       const days = a.days || 14;
@@ -60,8 +61,9 @@ export default function register(ctx) {
       const items = [];
       for (const [i, c] of look.entries()) {
         progress(i, look.length, `Reading feedback in ${c.name || c.id}`);
-        const subs = await part.read(c.name || `course ${c.id}`, () => canvas.paginate(`/courses/${c.id}/students/submissions`, { student_ids: ['self'], include: ['submission_comments', 'rubric_assessment', 'assignment'], per_page: 100 }, { max: 300, ttl: 60000 }), []);
+        const subs = await part.read(c.name || `course ${c.id}`, () => canvas.paginate(`/courses/${c.id}/students/submissions`, { student_ids: ['self'], include: ['submission_comments', 'rubric_assessment', 'assignment', 'read_status'], per_page: 100 }, { max: 300, ttl: 60000 }), []);
         for (const s of subs) {
+          if (a.only_unread && s.read_status !== 'unread') continue;
           const fromOthers = (s.submission_comments || []).filter((m) => String(m.author_id ?? m.author?.id) !== mine);
           const newGrade = recent(s.graded_at);
           if (!newGrade && !fromOthers.some((m) => recent(m.created_at))) continue;
@@ -72,7 +74,7 @@ export default function register(ctx) {
             course: c.name, course_id: c.id, assignment: asg.name, assignment_id: s.assignment_id ?? asg.id,
             graded: newGrade ? localize(s.graded_at) : undefined, graded_at: newGrade ? s.graded_at : undefined, at: newGrade ? s.graded_at : latest,
             score: s.score, points_possible: asg.points_possible, grade: s.grade,
-            late: s.late || undefined, missing: s.missing || undefined, excused: s.excused || undefined, teacher_asked_to_redo: s.redo_request || undefined,
+            not_opened_yet: s.read_status === 'unread' || undefined, late: s.late || undefined, missing: s.missing || undefined, excused: s.excused || undefined, teacher_asked_to_redo: s.redo_request || undefined,
             comments: fromOthers.slice(-5).map((m) => ({ author: m.author_name, at: localize(m.created_at), comment: fence(html2text(m.comment), `submission comment by ${m.author_name || 'unknown'}`) })),
             rubric_notes: Object.entries(s.rubric_assessment || {}).filter(([, r]) => r?.comments).map(([id, r]) => ({ criterion: criteria.get(String(id)) || id, points: r.points, comment: fence(html2text(r.comments), 'rubric comment') })),
           }));
@@ -81,7 +83,7 @@ export default function register(ctx) {
       progress(look.length, look.length);
       items.sort((x, y) => new Date(y.at) - new Date(x.at));
       const out = { days, since: localize(since.toISOString()), could_not_check: part.list(), courses_not_checked: courses.length > look.length ? courses.slice(look.length).map((c) => c.name) : undefined, graded_count: items.filter((x) => x.graded_at).length, with_feedback: items.filter((x) => x.comments?.length || x.rubric_notes?.length).length, courses_checked: look.length, items };
-      return ok(fenceProse(out, 'recent feedback'), items.length ? null : `No new grades or feedback in the last ${days} days.`);
+      return ok(fenceProse(out, 'recent feedback'), items.length ? null : `No ${a.only_unread ? 'unread' : 'new'} grades or feedback in the last ${days} days.`);
     },
   });
 

@@ -73,12 +73,11 @@ export default function register(ctx) {
             email: u.email,
           })),
         office_hours_from_syllabus: officeHours.length ? officeHours.slice(0, 6).map((t) => fence(t, 'syllabus: office hours')) : (text ? 'The syllabus does not mention office hours.' : 'This course has no syllabus page. The syllabus may be an uploaded file; look in list_course_files.'),
-        sign_up_slots: slots.map((g) => omitEmpty({
-          appointment_group_id: g.id, title: g.title, location: g.location_name,
-          open_slots: (g.appointments || []).filter((s) => new Date(s.start_at) > new Date() && (s.available_slots === undefined || s.available_slots > 0)).length,
-          next_slot: friendly((g.appointments || []).map((s) => s.start_at).filter((t) => new Date(t) > new Date()).sort()[0]),
-        })),
-        how_to_reach_them: 'Message a teacher with send_message (recipient = their user_id, course_id = this course). Book a sign-up slot with get_appointment_group, then reserve_appointment_slot.',
+        sign_up_slots: slots.map((g) => {
+          const free = (g.appointments || []).filter((s) => new Date(s.start_at) > new Date() && (s.available_slots === undefined || s.available_slots > 0)).sort((x, y) => new Date(x.start_at) - new Date(y.start_at));
+          return omitEmpty({ appointment_group_id: g.id, title: g.title, location: g.location_name, open_slots: free.length, next_slots: free.slice(0, 5).map((s) => ({ appointment_id: s.id, when: friendly(s.start_at) })) });
+        }),
+        how_to_reach_them: 'Message a teacher with send_message (recipient = their user_id, course_id = this course). Book a sign-up slot with reserve_appointment_slot and its appointment_id; get_appointment_group lists later ones.',
       }));
     },
   });

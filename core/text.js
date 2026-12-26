@@ -278,3 +278,22 @@ export function redact(text, secrets = []) {
     .replace(/\b(\d{6,12}:)[A-Za-z0-9_-]{30,}\b/g, '$1[hidden]')
     .replace(/((?:password|secret|token|authtoken)["']?\s*[:=]\s*["']?)[^\s"'&,]{6,}/gi, '$1[hidden]');
 }
+
+/**
+ * Rows whose names fit what the user called them, best kind of match first: the same words, then all of them somewhere
+ * in the names, then words that start that way. Numbers must match whole, so "Week 1" never finds Week 10. The caller
+ * decides what to do when several fit.
+ */
+export function findByName(rows, said, namesOf = (r) => [r.name]) {
+  const words = (s) => (String(s ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/\p{L}+|\p{N}+/gu) || []).map((w) => w.replace(/^0+(?=\d)/, ''));
+  const wanted = words(said);
+  if (!wanted.length) return [];
+  const named = rows.map((row) => { const names = namesOf(row).filter(Boolean).map(words); return { row, names, all: names.flat() }; });
+  const fits = [
+    ({ names }) => names.some((n) => n.join(' ') === wanted.join(' ')),
+    ({ all }) => wanted.every((w) => all.includes(w)),
+    ({ all }) => wanted.every((w) => all.some((x) => (/^\d/.test(w) ? x === w : x.startsWith(w)))),
+  ];
+  for (const fit of fits) { const found = named.filter(fit); if (found.length) return found.map((f) => f.row); }
+  return [];
+}

@@ -31,6 +31,9 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
   const course = (description) => completable(z.string().describe(description), suggestCourses);
   const optionalCourse = (description) => completable(z.string().optional().describe(description), suggestCourses);
 
+  /** How to read course material: a module at once where that tool is on, otherwise item by item. */
+  const READ = isOn('read_module') ? 'whole modules with read_module, single files with read_course_file and pages with get_page_content' : 'files with read_course_file and pages with get_page_content';
+
   prompt('plan_my_week', ['get_week_ahead', 'list_missing_submissions'], ['deadline_conflict_check'], {
     title: 'Plan my week',
     description: 'A day-by-day plan for the next 7 days from your due dates, missing work and busy days.',
@@ -56,7 +59,7 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
     'Keep it brief and skip courses with nothing new.',
   ]));
 
-  prompt('exam_prep', ['list_courses', 'list_modules', 'list_upcoming_assignments', 'read_course_file', 'get_page_content'], ['find_exams', 'syllabus_digest', 'get_syllabus'], {
+  prompt('exam_prep', ['list_courses', 'list_modules', 'list_upcoming_assignments', 'read_course_file', 'get_page_content'], ['find_exams', 'syllabus_digest', 'get_syllabus', 'read_module'], {
     title: 'Prep me for an exam',
     description: 'Works out what an exam covers, reads the course material and gives you a summary, practice questions and a study schedule.',
     argsSchema: {
@@ -67,9 +70,9 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
     `Help me prepare for ${exam ? `"${exam}"` : 'my next exam'} in ${c}.`,
     '1. Find the course with list_courses.',
     `2. Use ${['find_exams', 'syllabus_digest'].find(isOn) || 'get_syllabus'}, list_modules and list_upcoming_assignments to find the exam date and which modules or chapters it covers.`,
-    '3. Read the most relevant material: lecture files with read_course_file and pages with get_page_content.',
-    '4. Give me: a one-page summary of the key ideas, 10 practice questions with the answers at the very end, and a study schedule from today until the exam.',
-    'Only use what is in the course material, and tell me which files or pages each part came from.',
+    `3. Read the most relevant material: ${READ}.`,
+    '4. Give me: a one-page summary of the key ideas, the terms to know with a one-line meaning each, 10 practice questions with the answers at the very end, and a study schedule from today until the exam.',
+    'Only use what is in the course material. Name the file or page after each part, so I can check it, and list what you couldn\'t read.',
   ]));
 
   prompt('grade_check', ['list_courses', 'get_course_grade_breakdown', 'compute_needed_score', 'get_all_grades'], ['grade_impact_ranking', 'calculate_gpa'], {
@@ -190,7 +193,7 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
     isOn('export_all_courses') && isOn('download_all_course_files') && '4. Offer to save copies of my courses with export_all_courses (or download_all_course_files for one course), and do it only if I say yes.',
   ]));
 
-  prompt('quiz_me', ['list_courses', 'list_modules', 'read_course_file', 'get_page_content'], [], {
+  prompt('quiz_me', ['list_courses', 'list_modules', 'read_course_file', 'get_page_content'], ['read_module'], {
     title: 'Quiz me',
     description: 'Practice questions from your course\'s own files and pages, one at a time, with the answer after you try.',
     argsSchema: {
@@ -200,7 +203,7 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
   }, ({ course: c, topic }) => say([
     `Quiz me on ${topic ? `"${topic}"` : 'the most recent module'} in ${c}.`,
     `1. Find the course with list_courses, then use list_modules to find ${topic ? 'the material about that topic' : 'the most recent module'}.`,
-    '2. Read it: files with read_course_file and pages with get_page_content.',
+    `2. Read it: ${READ}.`,
     '3. Ask me one question at a time, mixing short answer and multiple choice. Then wait for my answer before going on.',
     '4. After each answer, say whether I was right, explain it briefly, and name the file or page it came from.',
     '5. After 10 questions, or when I say stop, give me my score and the two topics to review.',
@@ -261,7 +264,7 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
     isOn('create_personal_event') && '5. Offer to add them to my Canvas calendar with create_personal_event, and do it only if I say yes.',
   ]));
 
-  prompt('make_flashcards', ['list_courses', 'list_modules', 'read_course_file', 'get_page_content'], [], {
+  prompt('make_flashcards', ['list_courses', 'list_modules', 'read_course_file', 'get_page_content'], ['read_module'], {
     title: 'Make flashcards',
     description: 'Question and answer cards from one module\'s own files and pages, ready to paste into Anki or Quizlet.',
     argsSchema: {
@@ -271,7 +274,7 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
   }, ({ course: c, topic }) => say([
     `Make flashcards for ${topic ? `"${topic}"` : 'the most recent module'} in ${c}.`,
     '1. Find the course with list_courses and the material with list_modules.',
-    '2. Read it: files with read_course_file and pages with get_page_content.',
+    `2. Read it: ${READ}.`,
     '3. Make 20 to 30 cards: one fact or idea each, a short question in front and a short answer behind.',
     '4. Give them in a code block, one card per line, with a tab between question and answer, so I can paste them into Anki or Quizlet.',
     'Only use what is in the course material, and list the files and pages you used below the cards.',
@@ -309,12 +312,12 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
     'Do not post anything.',
   ]));
 
-  prompt('where_do_i_start', ['list_missing_submissions', 'get_week_ahead'], ['grade_impact_ranking', 'send_message', 'study_plan'], {
+  prompt('where_do_i_start', ['list_missing_submissions', 'get_week_ahead'], ['list_open_work', 'grade_impact_ranking', 'send_message', 'study_plan'], {
     title: 'I\'m behind. Where do I start?',
     description: 'Sorts missing and upcoming work by what still counts, and gives you a realistic order to do it in.',
   }, () => say([
     'I am behind and don\'t know where to start.',
-    '1. Use list_missing_submissions for what I missed and get_week_ahead for what comes next.',
+    `1. Use ${isOn('list_open_work') ? 'list_open_work for everything I still owe' : 'list_missing_submissions for what I missed'} and get_week_ahead for what comes next.`,
     isOn('grade_impact_ranking') && '2. For the courses with the most missing work, use grade_impact_ranking to see what moves my grade most.',
     '3. Leave out what can no longer be handed in. Sort the rest by how much it counts, how soon it is due and how long it takes, and explain the order in one line each.',
     '4. Give me the first thing to do today, small enough to finish in an hour.',
@@ -373,6 +376,47 @@ export function registerPrompts(server, { listCourseNames, isOn = () => true }) 
     '2. Use get_week_ahead for what is coming and list_missing_submissions for what is missing.',
     '3. Write at most ten lines: grades by course, what went well, what is missing and what is due next week. Facts only, no excuses and no alarm.',
     '4. Show it to me first. Leave out anything I ask you to.',
+  ]));
+
+  prompt('dashboard', ['get_all_grades', 'get_week_ahead', 'list_missing_submissions'], ['recent_feedback', 'find_exams'], {
+    title: 'Draw my dashboard',
+    description: 'One page with your grades, what is due, what is missing and your next exams, drawn by your AI app.',
+  }, () => say([
+    'Make me a dashboard of my schoolwork on one page.',
+    `1. Use get_all_grades, get_week_ahead and list_missing_submissions${isOn('find_exams') ? ', and find_exams for the next exams' : ''}.`,
+    isOn('recent_feedback') && '2. Use recent_feedback with days 7 for new grades.',
+    '3. Draw it as one page (an artifact, canvas or HTML page if you can make one, otherwise tables): grades by course at the top, then today and tomorrow, then the rest of the week by day, then missing work, then exams.',
+    '4. Use color only for what needs attention, say when the data was read, and leave out empty parts.',
+    'Put the numbers from Canvas in the page as they are. Do not make any up.',
+  ]));
+
+  prompt('remember_it', ['list_courses', 'list_modules', 'read_course_file', 'get_page_content', 'create_planner_note'], ['read_module'], {
+    title: 'Remember it for good',
+    description: 'Quizzes you on a topic now, then sets review days that get further apart, so it stays in your head.',
+    argsSchema: { course: course('The course'), topic: z.string().optional().describe('The module or topic. Leave empty for the most recent module.') },
+  }, ({ course: c, topic }) => say([
+    `Help me remember ${topic ? `"${topic}"` : 'the most recent module'} in ${c} for good.`,
+    '1. Find the course with list_courses and the material with list_modules.',
+    `2. Read it: ${READ}.`,
+    '3. Quiz me with 8 short questions, one at a time, and wait for my answer each time.',
+    '4. Tell me which ideas I knew and which I missed.',
+    '5. Offer to add review notes to my planner with create_planner_note, 1, 3, 7, 14, 30 and 60 days from today, each naming the topic and the ideas I missed. Add them only if I say yes, and leave out days after my exam.',
+    'Only ask about what is in the course material.',
+  ]));
+
+  prompt('grade_recovery', ['list_courses', 'get_course_grade_breakdown', 'list_missing_submissions'], ['list_open_work', 'grade_impact_ranking', 'final_grade_scenarios', 'assignment_brief', 'send_message'], {
+    title: 'Bring my grade back up',
+    description: 'For one course: what can still be handed in, what it is worth, and the best order to do it in.',
+    argsSchema: { course: course('The course you want to rescue') },
+  }, ({ course: c }) => say([
+    `Help me bring my grade in ${c} back up.`,
+    '1. Find the course with list_courses and use get_course_grade_breakdown for where I stand.',
+    `2. Use ${isOn('list_open_work') ? 'list_open_work for that course' : 'list_missing_submissions'} for what can still be handed in, and leave out what is closed.`,
+    isOn('assignment_brief') && '3. Use assignment_brief on the biggest of these for the late policy and what is asked.',
+    isOn('grade_impact_ranking') && '4. Use grade_impact_ranking to see how much each piece can move my grade.',
+    isOn('final_grade_scenarios') && '5. Use final_grade_scenarios to see which final grade is still possible.',
+    '6. Give me a table: what to do, what it is worth, the late penalty, roughly how long it takes, in the best order. Then say honestly what grade is realistic.',
+    isOn('send_message') && '7. If late work needs the teacher\'s OK, draft a short message. Send it with send_message only after I say it is good.',
   ]));
 
   return list;

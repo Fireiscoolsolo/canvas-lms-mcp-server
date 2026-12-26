@@ -26,12 +26,12 @@ export const PROFILES = Object.freeze([
     tools: [
       'whoami', 'test_connection', 'check_token_expiry', 'raw_canvas_request', 'get_server_config',
       'list_courses', 'get_course', 'get_syllabus', 'list_assignments', 'get_assignment', 'assignment_brief',
-      'list_missing_submissions', 'list_upcoming_assignments', 'list_overdue_assignments',
+      'list_missing_submissions', 'list_upcoming_assignments', 'list_overdue_assignments', 'list_open_work',
       'get_my_submission', 'list_submission_comments', 'submit_assignment_text', 'submit_assignment_file',
       'get_all_grades', 'get_course_grade_breakdown', 'what_if_grade', 'compute_needed_score', 'final_grade_scenarios',
       'list_conversations', 'get_conversation', 'send_message', 'reply_to_conversation',
       'list_topics', 'get_full_topic_view', 'post_entry', 'list_announcements',
-      'list_calendar_events', 'list_modules', 'list_module_items', 'list_course_files', 'read_course_file',
+      'list_calendar_events', 'list_modules', 'list_module_items', 'read_module', 'list_course_files', 'read_course_file',
       'get_media_captions', 'list_pages', 'get_page_content',
       'get_week_ahead', 'daily_briefing', 'get_all_unread', 'course_health_check', 'semester_snapshot', 'study_priority_ranking',
       'list_planner_items', 'create_planner_note', 'mark_planner_item_done', 'search_tools',
@@ -42,7 +42,7 @@ export const PROFILES = Object.freeze([
     summary: 'Planning your week and studying: planner, calendar, study plans, course files and pages.',
     tools: [
       ...ALWAYS, 'list_courses', 'get_syllabus', 'list_upcoming_assignments', 'list_missing_submissions', 'get_assignment',
-      'assignment_brief', 'list_modules', 'list_module_items', 'mark_module_item_done', 'list_pages', 'get_page_content',
+      'assignment_brief', 'list_open_work', 'list_modules', 'list_module_items', 'read_module', 'mark_module_item_done', 'list_pages', 'get_page_content',
       'list_course_files', 'read_course_file', 'get_media_captions', 'search_course_content', 'list_calendar_events',
       'create_personal_event', 'list_planner_items', 'list_planner_notes', 'create_planner_note', 'update_planner_note',
       'delete_planner_note', 'mark_planner_item_done', 'export_deadlines_ics', 'daily_briefing', 'study_plan',
@@ -55,7 +55,7 @@ export const PROFILES = Object.freeze([
     summary: 'Grades and feedback: scores, what-if, what you need on the final, rubrics and comments.',
     tools: [
       ...ALWAYS, 'list_courses', 'list_assignments', 'get_assignment', 'list_assignment_groups', 'list_upcoming_assignments',
-      'get_score_statistics', 'list_missing_submissions', 'get_my_submission', 'list_my_submissions', 'get_submission_history',
+      'get_score_statistics', 'list_open_work', 'list_missing_submissions', 'get_my_submission', 'list_my_submissions', 'get_submission_history',
       'get_rubric_assessment', 'list_submission_comments', 'get_all_grades', 'calculate_gpa', 'get_course_grade_breakdown',
       'what_if_grade', 'reset_what_if_grades', 'get_grading_standard', 'list_grading_periods', 'compute_needed_score',
       'grade_impact_ranking', 'get_grade_trend', 'final_grade_scenarios', 'assignment_brief', 'find_exams',

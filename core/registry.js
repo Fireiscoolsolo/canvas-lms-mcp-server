@@ -6,7 +6,7 @@ import { ElicitResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { TOOL_DOCS, documentParams, titleFor } from './tool-docs.js';
 import { CanvasError, callContext, checkStopped, hideAddresses } from './canvas-client.js';
 import { ok, fail, pick, omitEmpty, addLocalDates, pageOf, capText, trimToFit, DEFAULT_PAGE_SIZE } from './format.js';
-import { applyFence, fenceComments, fenceProse } from './text.js';
+import { applyFence, fenceComments, fenceProse, findByName } from './text.js';
 import { profileById, profileChoices } from './profiles.js';
 
 /** The curated subset served when CANVAS_PROFILE=core. The list itself lives in core/profiles.js. */
@@ -19,6 +19,12 @@ const ALWAYS = new Set(['search_tools', 'test_connection', 'get_server_config'])
 // Canvas's own forms (self, sis_course_id:BIO-101, 1234~5678, hex:...) don't need them.
 const UNSAFE_ID = /[/\\?#%\u0000-\u001f\u007f]|^\.{1,2}$/;
 const unsafeId = (args) => Object.keys(args).find((k) => (k === 'id' || /_ids?$/.test(k)) && [].concat(args[k]).some((v) => typeof v === 'string' && UNSAFE_ID.test(v)));
+
+// Every other form of course ID is a number, or says what it is: self, 1234~5678, sis_course_id:BIO-101, hex:sis_….
+const COURSE_ID = /^(\d+(~\d+)?|self|(hex:)?(sis_\w+_id|lti_\w+|uuid):.+)$/;
+
+// Tools whose answers are long on purpose. Claude Code cuts an answer near 25,000 tokens unless a tool says otherwise.
+const LONG_ANSWERS = new Set(['read_course_file', 'read_module', 'get_page_content', 'get_syllabus', 'get_media_captions', 'get_assignment', 'assignment_brief', 'get_full_topic_view', 'recent_feedback']);
 
 const TOKEN_MINUTES = 5;
 
@@ -64,7 +70,7 @@ export function confirmMessage(name, preview) {
 /** How long a tool that only reads may run. Longer than the 15 minutes a confirmation question waits for an answer. */
 export const TOOL_TIMEOUT_MS = 20 * 60000;
 
-export function createRegistry({ server, canvas, cfg, dates, elicitation = true, notice = () => null, missingTokenHelp = '', log = () => {}, onFailure = () => {}, toolTimeoutMs = TOOL_TIMEOUT_MS, changeLog = null }) {
+export function createRegistry({ server, canvas, cfg, dates, elicitation = true, listCourses = async () => [], notice = () => null, missingTokenHelp = '', log = () => {}, onFailure = () => {}, toolTimeoutMs = TOOL_TIMEOUT_MS, changeLog = null }) {
   const registry = [];
   const known = new Set();
   let skipped = 0;
@@ -140,6 +146,27 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
     return null;
   }
 
+  /**
+   * Course names the user or the AI wrote where Canvas wants a number, replaced by the ID, so nobody has to look it up
+   * or guess. A name that fits no course, or several, stops here: the wrong course is worse than one more question.
+   */
+  async function nameCourses(args) {
+    const said = [];
+    const one = async (v) => {
+      if (typeof v !== 'string' || !v.trim() || COURSE_ID.test(v.trim())) return v;
+      const courses = await listCourses();
+      const found = findByName(courses, v, (c) => [c.name, c.course_code]);
+      const list = (cs) => cs.map((c) => `${c.name || c.course_code} (${c.id})`).join(', ');
+      if (found.length > 1) throw new CanvasError(`"${v}" fits several courses: ${list(found)}. Ask which one is meant, or use its course ID. Nothing was sent.`, { code: 'NAME' });
+      if (!found.length) throw new CanvasError(`No active course is called "${v}". Your active courses: ${list(courses) || 'none'}. For a finished course, get its ID from list_courses with include_concluded. Nothing was sent.`, { code: 'NAME' });
+      said.push(`"${v}" is ${found[0].name || found[0].course_code} (course_id ${found[0].id}).`);
+      return String(found[0].id);
+    };
+    if (args.course_id !== undefined) args.course_id = await one(args.course_id);
+    if (Array.isArray(args.course_ids)) for (const [i, v] of args.course_ids.entries()) args.course_ids[i] = await one(v);
+    return said.join(' ');
+  }
+
   /** progress(done, total, message) reports to the app when it asked for progress, and does nothing otherwise. */
   function progressFor(extra) {
     const token = extra?._meta?.progressToken;
@@ -206,7 +233,7 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
   async function confirmThenRun(name, handler, showPreview, args, extra, io, track = {}) {
     const { confirm: _confirm, confirm_token: token, ...request } = args;
     if (token) canvas.cache.clear(); // the check below must see Canvas as it is now
-    const details = (typeof showPreview === 'function' ? await showPreview(request, io) : null) || request;
+    const details = { ...(track.course ? { course: track.course } : {}), ...((typeof showPreview === 'function' ? await showPreview(request, io) : null) || request) };
     const run = async () => {
       checkStopped(extra?.signal); // a yes that arrives after the call was stopped must not send anything
       return finish(await handler({ ...request, confirm: true }, io));
@@ -225,12 +252,14 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
     return ok(details, `${HEADINGS[outcome]}\nShow these details to the user and ask whether to go ahead. If they say yes, call ${name} again with the same arguments, confirm=true and confirm_token="${issueToken(key, state)}". It works once, for exactly this request, for ${TOKEN_MINUTES} minutes.`);
   }
 
-  /** Say which arguments did nothing, or a list asked for with a filter that doesn't exist would pass for a filtered one. */
-  function noteIgnored(result, name, ignored) {
+  function addAbove(result, line) {
     const first = result?.content?.[0];
-    if (ignored.length && first?.type === 'text') first.text = `Heads-up: ${name} has no ${ignored.map((k) => JSON.stringify(k.slice(0, 40))).join(' or ')}, so that was ignored and this answer isn't filtered by it.\n\n${first.text}`;
+    if (line && first?.type === 'text') first.text = `${line}\n\n${first.text}`;
     return result;
   }
+
+  /** Say which arguments did nothing, or a list asked for with a filter that doesn't exist would pass for a filtered one. */
+  const noteIgnored = (result, name, ignored) => addAbove(result, ignored.length && `Heads-up: ${name} has no ${ignored.map((k) => JSON.stringify(k.slice(0, 40))).join(' or ')}, so that was ignored and this answer isn't filtered by it.`);
 
   /** An error may quote the request, and the request carries the token. */
   const failSafely = (message) => fail(cfg.token ? String(message).split(cfg.token).join('[your token]') : message);
@@ -299,6 +328,7 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
       description: desc,
       inputSchema: z.object(shape).passthrough(), // unknown arguments are kept only to say that they did nothing
       ...(output ? { outputSchema: output } : {}),
+      ...(LONG_ANSWERS.has(name) ? { _meta: { 'anthropic/maxResultSizeChars': Math.min(cfg.maxChars, 500000) } } : {}),
       annotations: { ...annotationsFor({ name, write, confirm, offline, local }), ...doc.annotations },
     }, async (given = {}, extra = {}) => {
       const args = Object.fromEntries(Object.entries(given).filter(([k]) => Object.hasOwn(shape, k)));
@@ -320,13 +350,14 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
           if (!offline) {
             const problem = setupProblem();
             if (problem) { track.outcome = 'skip'; return fail(problem); }
+            track.course = await nameCourses(args);
           }
           const io = { progress: progressFor(extra), signal };
-          if (asks) return await confirmThenRun(name, handler, preview || handler.preview, args, extra, io, track);
-          return finish(await handler(args, io));
+          return addAbove(asks ? await confirmThenRun(name, handler, preview || handler.preview, args, extra, io, track) : finish(await handler(args, io)), track.course);
         } catch (e) {
           if (e?.code === 'BLOCKED') track.outcome = 'refused';
-          if (e?.code !== 'STOPPED') logFailure(name, e);
+          if (e?.code === 'NAME') track.outcome = 'skip';
+          else if (e?.code !== 'STOPPED') logFailure(name, e);
           if (e instanceof CanvasError) return failSafely(e.message);
           return failSafely(`${name} failed: ${e.message}`);
         }
@@ -359,9 +390,9 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
 
   /**
    * Shorthand for a plain GET tool. Paginated tools show one page at a time (limit items, default 50) and say when
-   * there is more. also(args) can add a sentence above the list. map(row) trims or adds to a record before the fields are picked. Text other people wrote (fenceFields, comments) is fenced; timestamps get readable companions.
+   * there is more. also(args) can add a sentence above the list, and instead(args) => { rows, note } answers when Canvas refuses the list. map(row) trims or adds to a record before the fields are picked. Text other people wrote (fenceFields, comments) is fenced; timestamps get readable companions.
    */
-  function get({ name, description, path: pathFn, schema = {}, params, paginate = false, max = 200, fields, map, fenceFields, comments = false, ttl, group, also }) {
+  function get({ name, description, path: pathFn, schema = {}, params, paginate = false, max = 200, fields, map, fenceFields, comments = false, ttl, group, also, instead }) {
     const shape = paginate ? { ...schema, limit: schema.limit || LIMIT, page: PAGE } : schema;
     tool({
       name, description, schema: shape, group,
@@ -373,8 +404,15 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
         if (paginate) {
           const size = Math.min(a.limit || Math.min(max, DEFAULT_PAGE_SIZE), 500);
           const page = a.page || 1;
-          const all = await canvas.paginate(p, q, { max: page * size + 1, ttl, quiet: true });
+          let why = null;
+          const all = await canvas.paginate(p, q, { max: page * size + 1, ttl, quiet: true }).catch(async (e) => {
+            if (!instead || ![401, 403].includes(e.status) || e.code === 'TOKEN') throw e;
+            const found = await instead(a);
+            why = found.note;
+            return found.rows;
+          });
           ({ rows: data, note } = pageOf(all, { page, size }));
+          note = [why, note].filter(Boolean).join('\n') || null;
         } else {
           data = await canvas.get(p, q, { ttl });
         }

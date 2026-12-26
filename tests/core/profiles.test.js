@@ -9,9 +9,9 @@ import { PROFILES, resolveProfile } from '../../core/profiles.js';
 const text = (r) => (r.content || []).map((c) => c.text || '').join('\n');
 
 // How many tools each profile turns on. Changing one means re-making the profile tables in the READMEs and websites.
-const COUNTS = { essentials: 25, core: 49, study: 38, grades: 31, readonly: 177, full: 242 };
+const COUNTS = { essentials: 25, core: 51, study: 40, grades: 32, readonly: 179, full: 244 };
 
-// The core profile as 1.3.0 shipped it, written out again so it can never drift.
+// The core profile as 1.3.0 shipped it plus what was added since, written out again so nothing drops out unnoticed.
 const CORE = [
   'whoami', 'test_connection', 'check_token_expiry', 'raw_canvas_request', 'get_server_config',
   'list_courses', 'get_course', 'get_syllabus', 'list_assignments', 'get_assignment', 'assignment_brief',
@@ -24,6 +24,7 @@ const CORE = [
   'get_media_captions', 'list_pages', 'get_page_content',
   'get_week_ahead', 'daily_briefing', 'get_all_unread', 'course_health_check', 'semester_snapshot', 'study_priority_ranking',
   'list_planner_items', 'create_planner_note', 'mark_planner_item_done', 'search_tools',
+  'list_open_work', 'read_module',
 ];
 
 /** A server on the fake Canvas with these settings: the tools it registered, and its own report of its settings. */
@@ -71,7 +72,7 @@ test('each profile turns on exactly the tools the docs count', async () => {
   }
 });
 
-test('the core profile is exactly the 49 tools it always was', async () => {
+test('the core profile is exactly these tools', async () => {
   const s = await namesWith({ CANVAS_PROFILE: 'core' });
   assert.deepEqual([...s.names].sort(), [...CORE].sort());
   assert.deepEqual([...PROFILES.find((p) => p.id === 'core').tools].sort(), [...CORE].sort());
@@ -116,7 +117,7 @@ test('a profile nobody can read means the smaller set, and every Canvas tool say
     assert.equal(resolveProfile(v), null, v);
     const s = await serverWith({ CANVAS_PROFILE: v });
     try {
-      assert.equal(s.names.length, 49, `${v} must not serve more than core`);
+      assert.equal(s.names.length, 51, `${v} must not serve more than core`);
       assert.match(s.config.settings_problem, /CANVAS_PROFILE/, v);
       assert.match(s.config.settings_problem, /essentials/, 'the message lists the choices');
       const r = await s.client.callTool({ name: 'whoami', arguments: {} });

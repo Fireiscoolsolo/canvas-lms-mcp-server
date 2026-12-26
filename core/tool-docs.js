@@ -6,7 +6,7 @@ const GENERIC = new Set(['Canvas ID (numeric string)', 'Canvas course ID', 'Max 
 
 // Shared explanations for parameters that appear on many tools.
 export const COMMON_PARAMS = {
-  course_id: 'Canvas course ID, a numeric string such as "12345". Get it from list_courses.',
+  course_id: 'Course ID such as "12345" (from list_courses), or the name or code of an active course, such as "Biology" or "BIO 101".',
   assignment_id: 'Assignment ID (numeric string). Get it from list_assignments or list_upcoming_assignments.',
   topic_id: 'Discussion topic ID (numeric string). Get it from list_topics.',
   entry_id: 'Discussion entry ID (numeric string). Get it from get_full_topic_view or list_entries.',
@@ -44,7 +44,7 @@ export const COMMON_PARAMS = {
   end_at: 'End time, ISO 8601, e.g. "2026-11-05T15:00:00-05:00".',
   description: 'Optional description text.',
   location_name: 'Optional location name, e.g. "Library room 2".',
-  course_ids: 'Course IDs (numeric strings) to include. Get them from list_courses.',
+  course_ids: 'Courses to include: IDs from list_courses, or names or codes of active courses.',
   type: 'Optional enrollment type filter, e.g. "StudentEnrollment".',
   include_concluded: 'If true, also include courses from finished terms.',
   include_assignments: 'If true, include each group\'s assignments in the result.',
@@ -77,7 +77,7 @@ export const TOOL_DOCS = {
   get_activity_stream_summary: { description: 'Get counts of unread activity by type (announcements, discussions, messages, submissions) across your courses. Read-only and very cheap. Call it before get_activity_stream to see whether the full stream is worth pulling.' },
   list_todo: { description: 'List Canvas\'s own to-do items for you: assignments waiting for your submission, and items to grade if you are an instructor. Read-only. For a date-bounded view use list_upcoming_assignments; for one course use list_todo_for_course.' },
   get_todo_count: { description: 'Get the number of items on your Canvas to-do list without fetching them. Read-only and cheap. Use list_todo to see the items.' },
-  list_upcoming_events: { description: 'List your upcoming calendar events and assignment due dates, using Canvas\'s own default window. Read-only. For a specific date range, use list_calendar_events.' },
+  list_upcoming_events: { description: 'List your upcoming calendar events and assignment due dates, for about the next 7 days (Canvas decides). Read-only. For a specific date range, use list_calendar_events.' },
   get_dashboard_cards: { description: 'Get the course cards on your Canvas dashboard, in dashboard order, with names, colors and links. Read-only. Use list_courses for every enrollment, including ones not on the dashboard.' },
   list_favorite_courses: { description: 'List the courses you have starred as favorites; these decide what appears on your dashboard. Read-only. Change them with add_favorite_course and remove_favorite_course.' },
   add_favorite_course: { description: 'Star a course as a favorite so it shows on your Canvas dashboard. Only affects your own view. Reverse with remove_favorite_course.' },
@@ -101,7 +101,7 @@ export const TOOL_DOCS = {
   list_course_tabs: { description: 'List the navigation tabs visible to you in a course (Home, Assignments, Files, Quizzes…). Read-only. Check this first to see whether a feature such as Files or Pages is enabled before calling its tools.' },
   get_course_activity_stream: { description: 'Get recent activity in one course: announcements, discussion replies, grade changes and messages. Read-only. Titles and messages are fenced as untrusted. For all courses at once, use get_activity_stream.' },
   list_sections: { description: 'List the sections in a course (e.g. lecture or lab sections), including the one you are enrolled in. Read-only. Useful for understanding section-specific due-date overrides.' },
-  list_course_users: { description: 'List people in a course with names, roles and user IDs, optionally filtered by role or name. Read-only. Your school\'s privacy settings often limit or block this for students.' },
+  list_course_users: { description: 'List the people in a course (classmates, teachers) with names, roles and user IDs, optionally filtered by role or name. Read-only. Your school\'s privacy settings often limit or block this for students.' },
   get_user_in_course: { description: 'Get one person\'s profile within a course: name, role, section and avatar. Read-only. Get user_id from list_course_users. Your institution\'s privacy settings may limit what is returned.' },
   get_course_permissions: { description: 'Show what your token is allowed to do in a course, such as posting to discussions or sending messages. Read-only. Call it before a write tool to avoid an action failing halfway.' },
   list_course_nicknames: { description: 'List the personal nicknames you have given courses. Read-only. Only you see nicknames. Change them with set_course_nickname or remove_course_nickname.' },
@@ -123,6 +123,7 @@ export const TOOL_DOCS = {
   get_late_policy: { description: 'Get a course\'s late policy: the percentage deducted per late interval, the lowest score a late penalty can reach, and the grade given for missing work. Read-only. For teachers: Canvas usually refuses students; assignment_brief quotes the syllabus instead.' },
   list_missing_submissions: { description: 'List every assignment Canvas has flagged as missing across all your courses, with due date, points and how overdue it is. Read-only. One call instead of looping over courses. list_overdue_assignments checks submission status course by course instead.' },
   list_upcoming_assignments: { description: 'List assignments and other planner items due in the next N days (default 7) across all active courses, soonest first. Read-only. Uses the same Planner feed as the Canvas dashboard; set include_completed to also show items already done.' },
+  list_open_work: { description: 'Everything you still owe in all your courses, in one list with one status each: missing, overdue, to redo or not handed in yet, plus how many are handed in, graded or excused. Read-only. Best answer to "what homework do I still have to do?". Leaves out what you ticked off in your To Do list. For the next days only, use list_upcoming_assignments.' },
   list_overdue_assignments: { description: 'List assignments past their due date that you have not submitted, checking each active course. Read-only. Slower than list_missing_submissions, which relies on Canvas\'s own missing flag, but catches items without that flag.' },
 
   // ---- submissions ----
@@ -136,16 +137,16 @@ export const TOOL_DOCS = {
   list_submission_comments: { description: 'List comments on your submission from your instructor and others, with author and time. Read-only. Comment text is fenced as untrusted. Reply with post_submission_comment.' },
   recent_feedback: { description: 'Get the grades and teacher feedback from the last few days across all your courses in one call: score, late or missing, the teacher\'s comments and rubric notes. Read-only. Use it for "what did my teachers say lately?" Comment text is fenced as untrusted. For one assignment, use get_my_submission.', params: { days: 'How many days back to look, 1 to 120. Default 14.', course_id: 'Only this course (from list_courses). Leave it out to check every active course.' } },
   mark_submission_read: { description: 'Mark your submission, including any new grade or comments, as read so the unread badge clears. Only affects you.' },
-  submit_assignment_text: { description: 'Submit text for an online text-entry assignment, exactly as given; the tool never writes content for you. Your instructor sees it and it counts as a submission attempt.' },
+  submit_assignment_text: { description: 'Hand in homework or an essay as text, for an online text-entry assignment, exactly as given; the tool never writes content for you. Your instructor sees it and it counts as a submission attempt.' },
   submit_assignment_url: { description: 'Submit a website URL for an assignment that accepts URL submissions. Your instructor sees it and it counts as a submission attempt.', params: { url: 'Full web address to submit, starting with https://.' } },
-  submit_assignment_file: { description: 'Upload a local file and submit it to an assignment in one step. Your instructor sees it and it counts as a submission attempt. Put every file for this attempt in one call (file_paths, file_ids), because a second call replaces the first. To upload now and submit later, use upload_submission_file.', params: { file_path: 'One file on this computer, as a full path.', file_paths: 'Several files on this computer, handed in together.', file_ids: 'Files already in Canvas, such as the file_id from upload_submission_file.' } },
+  submit_assignment_file: { description: 'Hand in a file (an essay, homework, a project): upload it and submit it to an assignment in one step. Your instructor sees it and it counts as a submission attempt. Put every file for this attempt in one call (file_paths, file_ids), because a second call replaces the first. To upload now and submit later, use upload_submission_file.', params: { file_path: 'One file on this computer, as a full path.', file_paths: 'Several files on this computer, handed in together.', file_ids: 'Files already in Canvas, such as the file_id from upload_submission_file.' } },
   upload_submission_file: { description: 'Upload a local file into an assignment\'s submission slot without submitting it. Nothing is submitted and your instructor sees nothing yet. Returns a file_id to hand in later with submit_assignment_file (file_ids).' },
   post_submission_comment: { description: 'Post a comment on your own submission for an assignment, optionally with files attached. Your instructor sees it. To attach a file, upload it first with upload_comment_attachment.', params: { file_ids: 'Optional file IDs returned by upload_comment_attachment, to attach to this comment.' } },
   upload_comment_attachment: { description: 'Upload a local file so it can be attached to a comment on your submission. Returns a file ID; nothing is visible to anyone until you call post_submission_comment with that ID in file_ids.' },
   download_submission_attachment: { description: 'Download one file attached to your submission and save it to local disk. Returns the saved path. Get the URL from list_submission_attachments.', params: { url: 'Download URL of the attachment: the attachments[].url field from list_submission_attachments or get_my_submission. It must be an address on your Canvas.', filename: 'File name to save as. Defaults to the attachment\'s own name.' } },
 
   // ---- grades ----
-  get_all_grades: { description: 'Get your current and final grades for every active course in one call, including unposted grades where Canvas shows them. Read-only. Use get_course_grade_breakdown to see how one course\'s grade is calculated.' },
+  get_all_grades: { description: 'Get your current and final grades for every active course in one call, to see how you are doing or whether you are failing, including unposted grades where Canvas shows them. Read-only. Use get_course_grade_breakdown to see how one course\'s grade is calculated.' },
   calculate_gpa: {
     description: 'Calculate your GPA on a 4.0 scale from your current Canvas grades, weighted by credit hours. Read-only. Uses the letter grade Canvas shows, or converts the percent (93+ A, 90 A-, 87 B+ and so on). Supports what-if grades and extra points for honors or AP classes. Pass-fail courses are listed as excluded.',
     params: {
@@ -176,8 +177,8 @@ export const TOOL_DOCS = {
   // ---- quizzes ----
   list_quizzes: { description: 'List Classic Quizzes in a course with due dates, time limits, allowed attempts and points. Read-only. For New Quizzes, use list_new_quizzes. This server never takes quizzes.' },
   get_quiz: { description: 'Get one Classic Quiz: instructions, time limit, allowed attempts, dates and when results are shown. Read-only. Instructions are fenced as untrusted. This server never takes quizzes.' },
-  get_my_quiz_submission: { description: 'Get your latest submission for a quiz: score, attempt number, state and timing. Read-only. Use list_my_quiz_submissions for every attempt.' },
-  list_my_quiz_submissions: { description: 'List all your attempts on a quiz with the score for each. Read-only. Use get_my_quiz_submission for just the latest.' },
+  get_my_quiz_submission: { description: 'Get your latest submission for a quiz: score, attempt number, state and timing. Read-only, but Canvas may hand in an attempt whose time ran out when it is looked at. Use list_my_quiz_submissions for every attempt.' },
+  list_my_quiz_submissions: { description: 'List all your attempts on a quiz with the score for each. Read-only, but Canvas may hand in an attempt whose time ran out when it is looked at. Use get_my_quiz_submission for just the latest.' },
   get_quiz_submission_time: { description: 'Get the time remaining and end time for an in-progress timed quiz attempt. Read-only. Needs the submission ID from get_my_quiz_submission.', params: { submission_id: 'Quiz submission ID (numeric string), from get_my_quiz_submission.' } },
   list_quiz_questions: { description: 'List a quiz\'s questions so you can review a completed, graded attempt. Read-only and never used to take a quiz. Canvas hides questions unless the instructor allows review, so this often returns a permission error or nothing.' },
   get_quiz_extensions: { description: 'Get the extra time or extra attempts your teacher gave you on a quiz (accommodations), and your own time limit with it. Read-only. Check it before a timed quiz.' },
@@ -223,7 +224,7 @@ export const TOOL_DOCS = {
   batch_update_conversations: { description: 'Apply one action (mark read or unread, star, unstar, archive or delete) to many Inbox conversations at once. Only affects your own inbox.', params: { event: 'Action to apply to every listed conversation. "destroy" deletes them from your inbox for good.' } },
 
   // ---- calendar ----
-  list_calendar_events: { description: 'List calendar events, or assignment due dates with type=assignment, in a date range (default: the next 14 days). Read-only. Filter to specific courses with course_ids.', params: { type: '"event" (default) for calendar events, or "assignment" for assignment due dates.' } },
+  list_calendar_events: { description: 'Your schedule: list calendar events, or assignment due dates with type=assignment, in a date range (default: the next 14 days). Read-only. Filter to specific courses with course_ids.', params: { type: '"event" (default) for calendar events, or "assignment" for assignment due dates.' } },
   get_calendar_event: { description: 'Get one calendar event: title, start and end time, location, description and the course it belongs to. Read-only. Get event_id from list_calendar_events.' },
   create_personal_event: { description: 'Create an event on your own Canvas calendar (only you see it). Returns the new event with its ID. Can be all-day or repeat. Use update_calendar_event to change it later.', params: { title: 'Event title, e.g. "Study for BIO midterm".' } },
   update_calendar_event: { description: 'Change the title, times or description of a calendar event you created. Only events you own can be changed; course events return a permission error. Fields you omit stay the same.', params: { title: 'New title. Omit to keep the current one.' } },
@@ -243,8 +244,9 @@ export const TOOL_DOCS = {
   get_file_metadata: { description: 'Get details for one file: name, size, content type, created and updated dates, and download URL. Read-only. Use download_file to save it locally.' },
   get_file_public_url: { description: 'Get a temporary public download link for a file that works without logging in. Read-only, but anyone with the link can download the file until it expires.' },
   download_file: { description: 'Download one Canvas file and save it to local disk. Returns the saved path and size. Get file_id from list_course_files or list_my_files.' },
+  read_module: { description: 'Read a whole module or week at once: the text of its pages, files, assignments, discussions and quiz instructions, in order. Read-only. Name it as the course does, such as "Week 6". Best start for studying, summaries and practice questions. Long modules come in parts: call again with next_offset. For one file, use read_course_file.', params: { offset: 'Where to continue: next_offset from the last answer.', max_chars: 'How many characters to return at once. Default 30000, at most 100000.' } },
   read_course_file: {
-    description: 'Read the text of a Canvas file so you can summarize it, quiz from it or answer questions about it. Read-only. Works with PDF, Word (.docx), PowerPoint (.pptx, including speaker notes), Excel (.xlsx), OpenDocument, RTF, e-books (.epub), Jupyter notebooks, captions, web pages and plain-text files up to 25 MB. Long files come back in parts: call again with next_offset. Scanned PDFs have no text. Get file_id from list_course_files or list_module_items.',
+    description: 'Read the text of a course file (lecture slides, a handout, a textbook chapter) so you can summarize it, quiz from it or answer questions about it. Read-only. Works with PDF, Word (.docx), PowerPoint (.pptx, including speaker notes), Excel (.xlsx), OpenDocument, RTF, e-books (.epub), Jupyter notebooks, captions, web pages and plain-text files up to 25 MB. Long files come back in parts: call again with next_offset. Scanned PDFs and photos come back as pictures for you to read. Get file_id from list_course_files or list_module_items.',
     params: {
       offset: 'Character to start from, for reading the next part of a long file. Use next_offset from the previous call. Default 0.',
       max_chars: 'Most characters to return in one call. Default 30000, maximum 100000.',
@@ -278,7 +280,7 @@ export const TOOL_DOCS = {
   get_content_export: { description: 'Check a course export\'s status and get its download URL once Canvas has finished. Read-only. Start an export with create_content_export.' },
   list_external_tools: { description: 'List external (LTI) tools enabled in a course, such as publisher platforms or proctoring apps, with their IDs. Read-only. Open one with get_tool_launch_url.' },
   get_tool_launch_url: { description: 'Get a one-time launch URL for an external (LTI) tool in a course, so you can open it directly in a browser. Read-only. Get tool_id from list_external_tools. The URL expires quickly.', params: { url: 'Optional launch URL of a specific tool resource, if the tool needs one.' } },
-  list_conferences: { description: 'List web conferences in a course (BigBlueButton or similar) with titles, status and join links. Read-only. Returns an empty list if conferences are not enabled.' },
+  list_conferences: { description: 'List web conferences in a course (BigBlueButton or similar) with titles, status and join links. A Zoom link is usually in the syllabus, a page or an announcement instead: try search_course_content. Read-only. Returns an empty list if conferences are not enabled.' },
   list_collaborations: { description: 'List collaborative documents in a course (Google Docs or Microsoft 365 integrations) with titles and links. Read-only.' },
 
   // ---- groups ----
@@ -318,7 +320,7 @@ export const TOOL_DOCS = {
   get_all_unread: { description: 'Get every unread item in one call: inbox messages, discussion replies, announcements and activity stream items. Read-only; nothing is marked as read.' },
   course_health_check: { description: 'Get a full status check for one course: current grade, missing and ungraded work, upcoming deadlines and unread discussions. Read-only. Use semester_snapshot for all courses at once.' },
   semester_snapshot: { description: 'Get every active course in one call with its grade, missing work, upcoming deadlines and unread counts. Read-only but uses many API calls; best at the start of a session. Use course_health_check for one course.' },
-  diff_since_last_check: { description: 'List what changed since a given time, or since the last time you asked: newly posted grades, announcements, discussion replies and inbox messages, from your activity stream. Read-only apart from remembering when you last checked, so "what\'s new?" works without a date.' },
+  diff_since_last_check: { description: 'List what changed since a given time, or since the last time you asked: newly posted grades, announcements, discussion replies and inbox messages, plus assignments whose due date, points or instructions the teacher changed. Read-only apart from remembering when you last checked, so "what\'s new?" works without a date.' },
   syllabus_digest: { description: 'Pull a course syllabus and extract lines that look like dates, grade weights or policies. Read-only. A rough text heuristic; read the full text with get_syllabus.' },
   deadline_conflict_check: { description: 'Find days in the next N days where several assignments are due at once, weighted by points, so you can spot pileups early. Read-only.' },
   study_priority_ranking: { description: 'Rank everything due soon across all courses by a priority score that combines grade impact, urgency and how weak your standing is in that course. Read-only. The formula is included so you can judge it.' },

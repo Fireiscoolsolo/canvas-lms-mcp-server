@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PROFILES, profileIncludes } from '../profiles.js';
 
 // What students say, and the words the tools use for it.
-const SAME = { turn: ['submit'], hand: ['submit'], homework: ['assignment'], work: ['assignment', 'submission'], late: ['missing', 'overdue'], email: ['message'], mail: ['message'], message: ['conversation'], teacher: ['message', 'instructor'], project: ['group'], pdf: ['file'], score: ['grade'], mark: ['grade'], test: ['quiz'], exam: ['quiz'], class: ['course'] };
+const SAME = { turn: ['submit'], hand: ['submit'], homework: ['assignment'], work: ['assignment', 'submission'], late: ['missing', 'overdue'], email: ['message'], mail: ['message'], message: ['conversation'], teacher: ['message', 'instructor'], project: ['group'], pdf: ['file'], score: ['grade'], mark: ['grade'], test: ['quiz'], exam: ['quiz'], class: ['course'], professor: ['teacher', 'instructor'], prof: ['teacher', 'instructor'], instructor: ['teacher'], essay: ['submit', 'assignment'], paper: ['submit', 'assignment'], midterm: ['exam'], failing: ['grade'], pass: ['grade'], schedule: ['calendar'], timetable: ['calendar'], slide: ['read', 'file'], textbook: ['read', 'file'], chapter: ['module', 'read'], zoom: ['conference'], classmate: ['people'], reminder: ['note'], remind: ['note'], summarize: ['read'], study: ['plan', 'read'] };
 const SMALL_WORDS = new Set(['a', 'an', 'the', 'to', 'in', 'on', 'of', 'for', 'my', 'me', 'i', 'and', 'or', 'is', 'do', 'how', 'what', 'with', 'from', 'all', 'it']);
 const wordsOf = (s) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 

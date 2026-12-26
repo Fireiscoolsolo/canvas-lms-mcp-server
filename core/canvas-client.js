@@ -95,6 +95,9 @@ export function explainStatus(status, url, body, { base = '' } = {}) {
   if (lower.includes('require_initial_post')) {
     return `You have to post in this discussion before you can read what others wrote. ${where}`;
   }
+  if (status === 403 && typeof body === 'string' && /^\s*<(!doctype|html)/i.test(body)) {
+    return `A web page came back instead of an answer from Canvas, so something between this computer and Canvas probably blocked it: a school or work network filter, a firewall, or a VPN. Try another network, such as a phone hotspot, or turn the VPN off. ${where}`;
+  }
   if (status === 401 || status === 403) {
     return `Canvas says your account isn't allowed to do this. Your school or teacher may have turned the feature off, or it's only for teachers. Nothing was changed. ${where}${said ? ` Canvas said: ${said}` : ''}`;
   }

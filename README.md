@@ -9,7 +9,7 @@
 
 **Use Canvas from your AI assistant on any device: web, desktop and mobile. It runs on your own computer, behind your own password, and another computer can take over when that one is off. Claude's free plan is enough.**
 
-242 tools · OAuth 2.1 · Status page · Phone alerts · ngrok or Cloudflare tunnel · Multi-computer failover
+244 tools · OAuth 2.1 · Status page · Phone alerts · ngrok or Cloudflare tunnel · Multi-computer failover
 
 [![npm](https://img.shields.io/npm/v/canvas-lms-mcp-remote?logo=npm&color=CB3837)](https://www.npmjs.com/package/canvas-lms-mcp-remote)
 [![Tests](https://github.com/Fireiscoolsolo/canvas-lms-mcp-server/actions/workflows/test.yml/badge.svg)](https://github.com/Fireiscoolsolo/canvas-lms-mcp-server/actions/workflows/test.yml)
@@ -21,7 +21,7 @@
 </div>
 
 > [!TIP]
-> **Want it to run locally, on just your own computer?** Go to the **[Local Edition →](https://github.com/Fireiscoolsolo/canvas-lms-mcp-local)** ([website](https://fireiscoolsolo.github.io/canvas-lms-mcp-local/)). It has the same 242 tools, with no tunnel, no password and a one-command setup.
+> **Want it to run locally, on just your own computer?** Go to the **[Local Edition →](https://github.com/Fireiscoolsolo/canvas-lms-mcp-local)** ([website](https://fireiscoolsolo.github.io/canvas-lms-mcp-local/)). It has the same 244 tools, with no tunnel, no password and a one-command setup.
 
 > [!IMPORTANT]
 > **Check this first.** In Canvas, open **Account → Settings** and look for **+ New Access Token**. No button? Then your school has turned it off for students, and this won't work for you.
@@ -64,7 +64,7 @@
           │  HTTPS + OAuth
           ▼
    your-domain.ngrok-free.dev ──►  supervisor.js  ──►  index.js (127.0.0.1:3939/mcp)  ──►  Canvas API
-   (or a Cloudflare hostname)      (keeps it alive,     (242 tools, OAuth, status page,
+   (or a Cloudflare hostname)      (keeps it alive,     (244 tools, OAuth, status page,
                                     failover)            phone alerts)
 ```
 
@@ -268,11 +268,11 @@ Fewer tools can help an AI app pick the right one. Set `CANVAS_PROFILE` in `.env
 | Number | Name | What it's for | Tools |
 |:-:|---|---|:-:|
 | 1 | `essentials` | The daily basics: what's due, your grades, announcements, your calendar and reading an assignment. Nothing here changes Canvas. Best for small local models. | 25 |
-| 2 | `core` | A bit of everything, including turning in work and sending messages. | 49 |
-| 3 | `study` | Planning your week and studying: planner, calendar, study plans, course files and pages. | 38 |
-| 4 | `grades` | Grades and feedback: scores, what-if, what you need on the final, rubrics and comments. | 31 |
-| 5 | `readonly` | Everything that only looks. Nothing in Canvas can change. | 177 |
-| 6 | `full` | Every tool. The default. | 242 |
+| 2 | `core` | A bit of everything, including turning in work and sending messages. | 51 |
+| 3 | `study` | Planning your week and studying: planner, calendar, study plans, course files and pages. | 40 |
+| 4 | `grades` | Grades and feedback: scores, what-if, what you need on the final, rubrics and comments. | 32 |
+| 5 | `readonly` | Everything that only looks. Nothing in Canvas can change. | 179 |
+| 6 | `full` | Every tool. The default. | 244 |
 <!-- profiles:end -->
 
 - Not set means `full`: every tool, as before.
@@ -294,12 +294,12 @@ Fewer tools can help an AI app pick the right one. Set `CANVAS_PROFILE` in `.env
 | Discussions | 21 | `get_full_topic_view`, replies, school-wide announcements, mark announcements read |
 | Inbox | 14 | messaging, `find_recipients`, threads |
 | Calendar | 11 | events, office-hours booking |
-| Content | 37 | `next_module_items`, files, pages, modules, captions, ePortfolios, `read_course_file` for PDF, Office, OpenDocument, e-books, notebooks and captions, course export |
+| Content | 38 | `read_module`, `next_module_items`, files, pages, modules, captions, ePortfolios, `read_course_file` for PDF, Office, OpenDocument, e-books, notebooks and captions, course export |
 | Groups | 11 | group workspaces |
 | Rubrics | 11 | peer reviews |
 | Search | 3 | `smart_search` with keyword fallback |
 | Planner | 12 | `daily_briefing`, planner notes, `mark_planner_item_done`, `study_plan`, `export_deadlines_ics`, calendar feed |
-| Planning | 14 | `find_exams`, `get_week_ahead`, `semester_snapshot`, `study_priority_ranking`, `semester_wrap_up`, `export_all_courses` |
+| Planning | 15 | `list_open_work`, `find_exams`, `get_week_ahead`, `semester_snapshot`, `study_priority_ranking`, `semester_wrap_up`, `export_all_courses` |
 | Meta | 5 | `get_change_log`, `raw_canvas_request` for any endpoint not listed above |
 
 How the grade tools count, and when to trust Canvas instead: [how grades are calculated](https://fireiscoolsolo.github.io/canvas-lms-mcp-local/grades/).

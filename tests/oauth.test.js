@@ -469,3 +469,14 @@ test('a sign-in ends when it should, and belongs to one app', async () => {
     await assert.rejects(auth.provider.verifyAccessToken(tokens.access_token), /expired/i, 'an old access token');
   } finally { cleanup(); }
 });
+
+test('when 100 apps are signed in, the next one is told what to do and nobody is signed out', async () => {
+  const s = setup();
+  try {
+    for (let i = 0; i < 100; i++) {
+      s.clock.now += 61000;
+      await s.signIn(s.register({ client_name: `app ${i}`, redirect_uris: ['https://app.example/cb'] }));
+    }
+    assert.throws(() => s.register({ client_name: 'one more', redirect_uris: ['https://app.example/cb'] }), /100 apps are already signed in.*status page/);
+  } finally { s.cleanup(); }
+});

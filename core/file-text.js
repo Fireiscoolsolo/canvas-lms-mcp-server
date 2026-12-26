@@ -2,6 +2,8 @@
 // assistant can read.
 // Pure functions over the downloaded bytes, so they can be unit tested without Canvas.
 // The PDF and Office readers are large, so they load the first time a file needs them, not at server start.
+import zlib from 'node:zlib';
+
 const loadZip = async () => (await import('jszip')).default;
 // unpdf stays on 1.8: from 2.0 it needs Node 24, and people run this on 18 and up. Raise both together.
 const loadPdf = () => import('unpdf');
@@ -277,6 +279,75 @@ async function pdfText(buf) {
   const pdf = await getDocumentProxy(new Uint8Array(buf));
   const { text } = await extractText(pdf, { mergePages: false });
   return text.map((t, i) => `--- Page ${i + 1} ---\n${String(t).trim()}`).join('\n\n');
+}
+
+const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function pngPart(type, body) {
+  const data = Buffer.concat([Buffer.from(type), body]);
+  let crc = 0xffffffff;
+  for (const b of data) crc = CRC[(crc ^ b) & 255] ^ (crc >>> 8);
+  const head = Buffer.alloc(4), tail = Buffer.alloc(4);
+  head.writeUInt32BE(body.length);
+  tail.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+  return Buffer.concat([head, data, tail]);
+}
+
+const PAGE_WIDTH = 1250; // wide enough to read small print
+const PAGE_BYTES = 250000; // apps refuse answers over about 1 MB, and three pages have to fit
+
+/** A picture as a small PNG in 16 grays. Takes 1, 3 or 4 bytes a point, or 8 points a byte, which is how faxes are stored. */
+export function grayPng({ width, height, data }) {
+  const packed = Math.ceil(width / 8);
+  const channels = data.length === packed * height ? 0 : data.length / (width * height);
+  if (![0, 1, 3, 4].includes(channels)) return null;
+  const light = (x, y) => {
+    if (!channels) return data[y * packed + (x >> 3)] & (128 >> (x & 7)) ? 255 : 0;
+    const at = (y * width + x) * channels;
+    return channels === 1 ? data[at] : data[at] * 0.299 + data[at + 1] * 0.587 + data[at + 2] * 0.114;
+  };
+  for (let w = Math.min(width, PAGE_WIDTH); ; w = Math.floor(w * 0.75)) {
+    const h = Math.max(1, Math.round((height * w) / width));
+    // Every point counts toward the one it lands on, so thin lines fade instead of vanishing.
+    const sum = new Float64Array(w * h), seen = new Uint32Array(w * h);
+    for (let y = 0; y < height; y++) {
+      const row = Math.min(h - 1, Math.floor((y * h) / height)) * w;
+      for (let x = 0; x < width; x++) { const to = row + Math.floor((x * w) / width); sum[to] += light(x, y); seen[to]++; }
+    }
+    const line = Math.ceil(w / 2) + 1;
+    const raw = Buffer.alloc(line * h);
+    for (let i = 0; i < sum.length; i++) { const x = i % w; raw[Math.floor(i / w) * line + 1 + (x >> 1)] |= Math.round(sum[i] / (seen[i] || 1) / 17) << (x % 2 ? 0 : 4); }
+    const size = Buffer.alloc(13);
+    size.writeUInt32BE(w, 0); size.writeUInt32BE(h, 4); size[8] = 4; // 4 bits a point, gray, no interlacing
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngPart('IHDR', size), pngPart('IDAT', zlib.deflateSync(raw)), pngPart('IEND', Buffer.alloc(0))]);
+    if (png.length <= PAGE_BYTES || w < 400) return png;
+  }
+}
+
+/**
+ * The scanned pages of a PDF as pictures: the biggest picture on each page, from page `from` (counted from 0).
+ * shortcut: a page cut into strips gives only its biggest strip, and rotated pages stay rotated. Drawing whole pages would need a graphics library.
+ */
+export async function pageImages(buf, { from = 0, count = 3 } = {}) {
+  const { getDocumentProxy, getResolvedPDFJS, resolvePDFJSImport } = await loadPdf();
+  await resolvePDFJSImport();
+  const { OPS } = await getResolvedPDFJS();
+  const pdf = await getDocumentProxy(new Uint8Array(buf));
+  const images = [];
+  for (let n = from + 1; n <= Math.min(pdf.numPages, from + count); n++) {
+    const page = await pdf.getPage(n);
+    const { fnArray, argsArray } = await page.getOperatorList();
+    let best = null;
+    for (const [i, op] of fnArray.entries()) {
+      let img = op === OPS.paintInlineImageXObject || op === OPS.paintImageMaskXObject ? argsArray[i][0] : null;
+      const key = op === OPS.paintImageXObject ? argsArray[i][0] : typeof img?.data === 'string' ? img.data : null;
+      if (key) { const held = await new Promise((resolve) => { (key.startsWith('g_') ? page.commonObjs : page.objs).get(key, resolve); }); img = img ? { ...img, ...held } : held; }
+      if (img?.data?.length && img.width * img.height > (best ? best.width * best.height : 200 * 200)) best = img;
+    }
+    const png = best && grayPng(best);
+    if (png) images.push({ page: n, png });
+    page.cleanup();
+  }
+  return { pages: pdf.numPages, images };
 }
 
 /** Text in whatever the file was saved as: UTF-8, Notepad's UTF-16, or the older Windows alphabet. */

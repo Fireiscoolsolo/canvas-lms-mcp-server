@@ -210,7 +210,7 @@ test('the tool list carries nothing that says nothing', async () => {
 });
 
 // The whole list is sent to the AI at the start of every chat in many apps. If it grows on purpose, raise the number.
-const MOST = { essentials: 23000, core: 48000, study: 38000, grades: 30000, readonly: 143000, full: 217000 };
+const MOST = { essentials: 23000, core: 49000, study: 39000, grades: 30000, readonly: 143000, full: 217000 };
 test('the tool list of each profile stays about as long as it is', async () => {
   const over = [];
   for (const p of PROFILES) {

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { calculateGpa, calculateGradeBreakdown, calculateNeededScore, formatWhatIfGrade, calculateScenarios, cutoffsFromStandard, gradeTrend, isWeighted, standing, withScores } from '../grade-calculators.js';
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, omitEmpty, relativeDue, friendly, activeCourses, parts, ID, COURSE } = ctx;
+  const { tool, get, canvas, ok, omitEmpty, relativeDue, friendly, activeCourses, parts, lettersOnly, ID, COURSE } = ctx;
 
   const E = 'grades';
   const PERIOD = z.string().optional().describe('Only this grading period, such as one quarter (ID from list_grading_periods). Default: the whole course.');
@@ -174,7 +174,7 @@ export default function register(ctx) {
         e += Number(s.score); p += Number(s.assignment.points_possible);
         return { name: s.assignment.name, due_at: s.assignment.due_at, graded_at: s.graded_at, score: s.score, out_of: s.assignment.points_possible, this_assignment_percent: Number(((s.score / s.assignment.points_possible) * 100).toFixed(1)), running_percent: Number(((e / p) * 100).toFixed(2)) };
       });
-      return ok({ course_id: a.course_id, graded_count: rows.length, ...trend, timeline: rows });
+      return ok(omitEmpty({ course_id: a.course_id, letters_only: lettersOnly(subs), graded_count: rows.length, ...trend, timeline: rows }));
     },
   });
 

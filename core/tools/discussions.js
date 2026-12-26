@@ -2,7 +2,7 @@
 import { z } from 'zod';
 
 export default function register(ctx) {
-  const { tool, get, canvas, ok, pick, omitEmpty, fence, html2text, assertClean, localize, dayKey, addDays, announcements, place, ID, COURSE, GROUP, LIMIT, TOPIC_FIELDS, friendly, activeCourses, me, textToHtml, CanvasError } = ctx;
+  const { tool, get, canvas, ok, pick, omitEmpty, fence, html2text, assertClean, localize, dayKey, addDays, announcements, place, ID, COURSE, GROUP, LIMIT, TOPIC_FIELDS, friendly, activeCourses, me, textToHtml, checkpointDates, CanvasError } = ctx;
 
   const G = 'discussions';
 
@@ -70,10 +70,13 @@ export default function register(ctx) {
         if (parent) (parent.replies ||= []).push(node);
         else entries.push(posts.has(String(e.parent_id)) ? { ...node, reply_to: `${name(posts.get(String(e.parent_id)))} (post ${e.parent_id}, not shown)` } : node);
       }
+      // "Post once and reply to two classmates": the teacher's own sentence, next to what is there already.
+      const asks = html2text(topic.message || '').split(/\n+|(?<=[.!?])\s+/).filter((l) => /\b(post|repl(y|ies)|respond|responses?|comments?)\b/i.test(l) && /\b(\d+|one|once|two|twice|three|four|five|least|each|classmates?|peers?)\b/i.test(l)).slice(0, 4);
+      const work = topic.assignment_id ? await canvas.get(`/courses/${a.course_id}/assignments/${topic.assignment_id}`, { include: ['checkpoints'] }, { ttl: 300000 }).catch(() => null) : null;
       const own = all.filter((e) => String(e.user_id) === mine && !e.deleted);
       const hidden = all.length - kept.size;
       return ok({
-        ...omitEmpty({ topic_id: a.topic_id, title: topic.title, due: friendly(topic.assignment?.due_at), who_sees_it: seen_by, participant_count: names.size || undefined }),
+        ...omitEmpty({ topic_id: a.topic_id, title: topic.title, due: friendly(topic.assignment?.due_at), due_dates: work ? checkpointDates(work) : undefined, asked_for: asks.length ? fence(asks.join('\n'), 'discussion instructions') : undefined, who_sees_it: seen_by, participant_count: names.size || undefined }),
         your_posts: own.filter((e) => !e.parent_id).length, your_replies: own.filter((e) => e.parent_id).length,
         entries_returned: kept.size, not_shown: hidden || undefined, unread_entry_ids: unread?.length ? unread : undefined, entries,
       }, [note, hidden ? `Showing the newest ${kept.size} of ${all.length} posts. Set max_entries higher for the rest.` : null].filter(Boolean).join(' ') || null);

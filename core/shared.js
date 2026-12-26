@@ -390,13 +390,21 @@ export function createShared({ canvas, cfg, dates, fileLink = localFileLink, fet
     };
   }
 
+  // A discussion can have one date for the first post and another for the replies; the assignment itself then has none.
+  const CHECKPOINTS = { reply_to_topic: 'first post', reply_to_entry: 'replies to classmates' };
+  const checkpointDates = (asg) => (asg.checkpoints || []).filter((c) => c.due_at).map((c) => ({ part: CHECKPOINTS[c.tag] || c.name || c.tag, due: dates.friendly(c.due_at), due_at: c.due_at, points: c.points_possible ?? undefined }));
+
+  /** A sentence when a course hides the numbers behind its grades, or undefined. Schools can switch that on per course. */
+  const lettersOnly = (subs) => (subs.some((s) => s.grade && (s.score ?? null) === null) && !subs.some((s) => (s.score ?? null) !== null)
+    ? 'This course shows letters instead of numbers, so points and averages are missing here.' : undefined);
+
   /** One To Do item in the same words for every tool. `open` means the student still has something to do. */
   function plannerItem(i) {
     const p = i.plannable || {};
     const s = i.submissions || {};
     const url = i.html_url && (/^https?:/i.test(i.html_url) ? i.html_url : `${cfg.base}${i.html_url}`);
     return {
-      type: i.plannable_type, id: i.plannable_id, title: String(p.title || p.name || '(untitled)'),
+      type: i.plannable_type, id: i.plannable_id, title: `${p.title || p.name || '(untitled)'}${CHECKPOINTS[p.sub_assignment_tag] ? ` (${CHECKPOINTS[p.sub_assignment_tag]})` : ''}`,
       course: i.context_name, course_id: i.course_id === undefined || i.course_id === null ? undefined : String(i.course_id),
       due_at: p.due_at || p.todo_date || undefined, points: p.points_possible ?? undefined, url: url || undefined,
       redo: Boolean(s.redo_request),
@@ -447,6 +455,35 @@ export function createShared({ canvas, cfg, dates, fileLink = localFileLink, fet
   }
 
   /**
+   * Files of a course whose teacher hid the Files page, found where students still meet them: modules, pages,
+   * assignments and the syllabus. Each part may be refused on its own, so this finds what it can and says so.
+   */
+  async function filesFromContent(courseId, { search_term: search, content_types: types, max = 200 } = {}) {
+    const course = `/courses/${courseId}`;
+    const list = (p, q) => canvas.paginate(`${course}/${p}`, q, { max: 300, ttl: 300000 }).catch((e) => { if (!e.status || e.code === 'TOKEN') throw e; return []; });
+    const [modules, asgs, pages, about] = await Promise.all([
+      list('modules', { include: ['items', 'content_details'], per_page: 50 }), list('assignments', { per_page: 100 }), list('pages', { include: ['body'], per_page: 50 }),
+      canvas.get(course, { include: ['syllabus_body'] }, { ttl: 600000 }).catch(() => null),
+    ]);
+    const ids = new Set(modules.flatMap((m) => m.items || []).filter((i) => i.type === 'File').map((i) => String(i.content_id)));
+    for (const html of [...asgs.map((x) => x.description), ...pages.map((x) => x.body), about?.syllabus_body]) for (const [, id] of String(html || '').matchAll(/\/files\/(\d+)/g)) ids.add(id);
+    const found = [];
+    const all = [...ids].slice(0, max);
+    // A few at a time, so a big course isn't one long wait and Canvas isn't flooded.
+    for (let i = 0; i < all.length; i += 8) found.push(...await Promise.all(all.slice(i, i + 8).map((id) => canvas.get(`/files/${id}`, null, { ttl: 300000 }).catch((e) => { if (!e.status || e.code === 'TOKEN') throw e; return null; }))));
+    const files = found.filter((f) => f && (!search || String(f.display_name || f.filename).toLowerCase().includes(search.toLowerCase())) && (!types?.length || types.some((t) => String(f['content-type']).startsWith(t))));
+    return { rows: files, note: `This course's Files page is hidden from students, so these are the files linked in its modules, pages, assignments and syllabus. There may be others.${ids.size > max ? ` Only the first ${max} links were followed.` : ''}` };
+  }
+
+  /** A course's files, wherever they can be found. `note` is set when the Files page is hidden. */
+  async function courseFiles(courseId, query, max) {
+    try { return { rows: await canvas.paginate(`/courses/${courseId}/files`, query, { max }), note: null }; } catch (e) {
+      if (![401, 403].includes(e.status) || e.code === 'TOKEN') throw e;
+      return filesFromContent(courseId, { ...query, max });
+    }
+  }
+
+  /**
    * Fetch a file address Canvas gave us, with a timeout. Throws a readable error on failure. Only addresses on Canvas
    * get the token: files stored elsewhere carry their own signature, and that host has no business seeing the token.
    */
@@ -486,5 +523,5 @@ export function createShared({ canvas, cfg, dates, fileLink = localFileLink, fet
   /** A link to a folder of saved files, where the app can open folders (same computer only); otherwise null. */
   const folderLink = (dir, name) => (fileLink.folders ? { type: 'resource_link', uri: pathToFileURL(dir).href, name, description: 'Folder on this computer' } : null);
 
-  return { uploadFile, filePreview, assignmentPreview, receipt, activeCourses, me, parts, plannerItem, dueWork, calendarEvents, announcements, fetchFile, readFile, saveDownload, downloadFolder, folderLink };
+  return { uploadFile, filePreview, assignmentPreview, receipt, activeCourses, me, parts, checkpointDates, lettersOnly, plannerItem, dueWork, calendarEvents, announcements, filesFromContent, courseFiles, fetchFile, readFile, saveDownload, downloadFolder, folderLink };
 }
