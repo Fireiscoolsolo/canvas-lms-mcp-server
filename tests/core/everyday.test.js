@@ -1,8 +1,10 @@
 // What a student meets every day: calling a course by its name, courses that only show letters, discussions with two
 // due dates, and answers that say what Canvas really did.
 import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
-import { connect, confirmed, sample } from './fake-canvas.js';
+import { BASE, connect, confirmed, sample } from './fake-canvas.js';
 import { explainStatus } from '../../core/canvas-client.js';
 import { findByName } from '../../core/text.js';
 
@@ -304,4 +306,32 @@ test('what\'s new says when a teacher changed a due date, the points or the inst
     assert.match(changed.changes.join(' '), /due.*→.*points.*10.*20.*instructions/s);
     assert.equal((await check()).changed_assignments, undefined, 'told once');
   } finally { await c.close(); }
+});
+
+test('a course can be kept as one page: instructions, your own work, comments and pages', async () => {
+  const course = (m, p) => {
+    if (/\/courses\/1$/.test(p)) return { body: { id: '1', name: 'Bio <101>', course_code: 'BIO', syllabus_body: '<p>Be on time</p>' } };
+    if (/\/courses\/1\/files$/.test(p)) return { status: 403, body: {} };
+    if (/\/courses\/1\/assignments$/.test(p)) return { body: [{ id: '4', name: 'Essay', due_at: '2026-10-01T12:00:00Z', points_possible: 20, description: '<p>Write <b>two</b> pages</p><script>alert(1)</script>' }] };
+    if (/\/students\/submissions$/.test(p)) return { body: [{ assignment_id: '4', score: 18, submission_type: 'online_text_entry', body: '<p>My essay about cells</p>', submission_comments: [{ author_name: 'Dr. Lee', comment: 'Nice <work>' }], attachments: [{ id: '70', display_name: 'essay.txt', size: 17, url: `${BASE}/files/70/download` }] }] };
+    if (/\/courses\/1\/pages$/.test(p)) return { body: [{ url: 'week-1', title: 'Week 1' }, { url: 'closed', title: 'Closed page' }] };
+    if (/\/pages\/week-1$/.test(p)) return { body: { title: 'Week 1', body: '<p>Cells divide</p>' } };
+    if (/\/pages\/closed$/.test(p)) return { status: 403, body: {} };
+    return null;
+  };
+  let page;
+  let yours;
+  const r = json(await run(course, 'download_all_course_files', { course_id: '1', include_coursework: true }, { look: async (c, first) => {
+    const { directory, coursework } = json(first);
+    page = fs.readFileSync(coursework.file, 'utf8');
+    await c.client.callTool({ name: 'download_all_course_files', arguments: { course_id: '1', include_coursework: true } });
+    yours = fs.readdirSync(path.join(directory, 'Your work'));
+  } }));
+  assert.match(r.coursework.file, /Bio.*\.html$/);
+  for (const words of ['Bio &lt;101&gt;', 'Be on time', 'Write **two** pages', '18 of 20', 'My essay about cells', 'Dr. Lee', 'Nice &lt;work&gt;', 'Cells divide']) assert.ok(page.includes(words), words);
+  assert.doesNotMatch(page, /<script/i);
+  assert.deepEqual(r.coursework.could_not_read, ['page Closed page']);
+  assert.deepEqual(r.coursework.your_files, [path.join('Your work', 'essay.txt')]);
+  assert.deepEqual(yours, ['essay.txt'], 'doing it again makes no second copy');
+  assert.equal(json(await run(course, 'download_all_course_files', { course_id: '1' })).coursework, undefined);
 });

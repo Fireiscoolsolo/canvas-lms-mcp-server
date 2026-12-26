@@ -315,8 +315,8 @@ Everything is made for a student's own account.
 
 The server also adds these to your AI app's menus. They don't count as tools.
 
-- **Prompts**: *Daily briefing*, *Plan my week*, *Plan my study blocks*, *What did I miss?*, *Start this assignment*, *Prep me for an exam*, *How are my grades?*, *Am I on track to pass?*, *Catch me up on a course*, *Draft an email to my professor*, *Semester wrap-up*, *Quiz me*, *Check my draft*, *Weekly review*, *What does my feedback say?*, *When are my exams?*, *Make flashcards*, *Summarize a lecture*, *Help me reply in a discussion*, *I'm behind. Where do I start?*, *Start of term*, *Plan our group project*, *Do a peer review* and *Weekly summary for a parent*. Each one tells the assistant which tools to use, and course names autocomplete. A prompt only shows up when the [tool profile](#tool-profiles) has every tool it uses.
-- **Attachments**: attach a course syllabus, or an assignment due in the next 14 days, to a chat the same way you'd attach a file.
+- **Prompts**: *Daily briefing*, *Plan my week*, *Plan my study blocks*, *What did I miss?*, *Start this assignment*, *Prep me for an exam*, *How are my grades?*, *Am I on track to pass?*, *Catch me up on a course*, *Draft an email to my professor*, *Semester wrap-up*, *Quiz me*, *Check my draft*, *Weekly review*, *What does my feedback say?*, *When are my exams?*, *Make flashcards*, *Summarize a lecture*, *Help me reply in a discussion*, *I'm behind. Where do I start?*, *Start of term*, *Plan our group project*, *Do a peer review*, *Weekly summary for a parent*, *Draw my dashboard*, *Remember it for good* and *Bring my grade back up*. Each one tells the assistant which tools to use, and course names autocomplete. A prompt only shows up when the [tool profile](#tool-profiles) has every tool it uses.
+- **Attachments**: attach a course syllabus, an assignment due in the next 14 days, or a page, file or announcement from the last weeks to a chat the same way you'd attach a file.
 
 Apps that support MCP prompts and resources, such as Claude Desktop, show them in the **+** menu.
 

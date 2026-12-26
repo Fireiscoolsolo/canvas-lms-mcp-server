@@ -99,3 +99,35 @@ test('a photo is shown as it is, unless it is too big for an answer', async () =
   assert.equal(big.isError, true);
   assert.match(big.content[0].text, /4 MB.*download_file/s);
 });
+
+test('new pages, files and announcements can be attached to a chat', async () => {
+  const day = (n) => new Date(Date.now() - n * 86400000).toISOString();
+  const file = { id: '7', display_name: 'handout.txt', 'content-type': 'text/plain', size: 20, updated_at: day(1), url: `${BASE}/files/7/download` };
+  const c = await connect({
+    override: (m, p) => {
+      if (/\/courses\/1\/pages$/.test(p)) return { body: [{ url: 'été', title: 'Été', updated_at: day(3), published: true }, { url: 'week-6', title: 'Week 6', updated_at: day(2), published: true }, { url: 'old', title: 'Last year', updated_at: day(300), published: true }] };
+      if (/\/courses\/1\/pages\/week-6$/.test(p)) return { body: { url: 'week-6', title: 'Week 6', body: '<p>Photosynthesis</p>' } };
+      if (/\/courses\/1\/files$/.test(p)) return { body: [file, { ...file, id: '8', display_name: 'lecture.mp4', 'content-type': 'video/mp4' }] };
+      if (decodeURIComponent(p).endsWith('/courses/1/pages/été')) return { body: { url: 'été', title: 'Été', body: '<p>Lecture</p>' } };
+      if (/\/files\/7$/.test(p)) return { body: file };
+      if (/^\/announcements$/.test(p)) return { body: [{ id: '30', title: 'Room change', context_code: 'course_1', posted_at: day(1) }] };
+      if (/\/courses\/1\/discussion_topics\/30$/.test(p)) return { body: { id: '30', title: 'Room change', message: '<p>We meet in B12</p>', posted_at: day(1), user_name: 'Dr. Lee' } };
+      if (/\/courses\/2\/files$/.test(p)) return { status: 403, body: {} };
+      return null;
+    },
+    wrapFetch: serving(Buffer.from('Chlorophyll is green.')),
+  });
+  try {
+    const { resources } = await c.client.listResources();
+    const uris = resources.map((r) => r.uri);
+    for (const uri of ['canvas://courses/1/pages/week-6', 'canvas://courses/1/files/7', 'canvas://courses/1/announcements/30', 'canvas://courses/1/syllabus']) assert.ok(uris.includes(uri), `${uri} in ${uris}`);
+    assert.ok(!uris.includes('canvas://courses/1/pages/old'), 'only what changed lately');
+    assert.ok(!uris.includes('canvas://courses/1/files/8'), 'only what can be read');
+    const text = async (uri) => (await c.client.readResource({ uri })).contents[0].text;
+    assert.match(await text('canvas://courses/1/pages/week-6'), /Week 6[^]*page[^]*Photosynthesis/);
+    assert.match(await text('canvas://courses/1/pages/%C3%A9t%C3%A9'), /Lecture/, 'page names in other languages work');
+    assert.match(await text('canvas://courses/1/files/7'), /handout\.txt[^]*Chlorophyll is green/);
+    assert.match(await text('canvas://courses/1/announcements/30'), /Room change[^]*Dr\. Lee[^]*We meet in B12/);
+    await assert.rejects(c.client.readResource({ uri: 'canvas://courses/1/pages/..%2F..%2Fusers' }), /isn't a Canvas ID/);
+  } finally { await c.close(); }
+});

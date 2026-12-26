@@ -150,7 +150,7 @@ export function createCanvasServer({
     listCourseNames: async () => (ready() ? (await canvas.paginate('/courses', { enrollment_state: 'active' }, { max: 60, ttl: 60000 })).map((c) => c.name) : []),
     isOn: (name) => on.has(name),
   });
-  registerResources(recorder, { canvas, html2text, fence, ready, setupProblem: reg.setupProblem, dueWork: shared.dueWork, friendly: dates.friendly });
+  registerResources(recorder, { canvas, html2text, fence, ready, setupProblem: reg.setupProblem, dueWork: shared.dueWork, friendly: dates.friendly, announcements: shared.announcements, today: () => dates.dayKey(new Date()), showFile: ctx.showFile });
 
   if (reg.leftOut.length) {
     for (const [method, [, config]] of registered) {

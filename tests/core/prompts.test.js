@@ -1,6 +1,7 @@
 // The ready-made prompts in the AI app's prompt menu. profiles.test.js checks that every tool a prompt names is in
 // its needs; these check what the study prompts ask the AI to do. Fake Canvas only.
 import test from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { connect } from './fake-canvas.js';
 
@@ -86,5 +87,14 @@ test('a dashboard, a review schedule and a way back up for one course are offere
     const up = await said(client, 'grade_recovery', { course: 'Bio' });
     assert.match(up, /can still be handed in/i);
     assert.match(up, /Bio/);
+  } finally { await close(); }
+});
+
+test('the README names every prompt', async () => {
+  const { client, close } = await connect();
+  try {
+    const { prompts } = await client.listPrompts();
+    const readme = fs.readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
+    assert.deepEqual(prompts.map((p) => p.title).filter((title) => !readme.includes(`*${title}*`)), []);
   } finally { await close(); }
 });

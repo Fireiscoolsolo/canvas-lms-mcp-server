@@ -72,7 +72,7 @@ test('server offers prompts and attachable Canvas items', { timeout: 60000 }, as
   assert.match(text, /read_course_file/);
 
   const templates = await rpc('resources/templates/list', {});
-  assert.deepEqual(templates.result.resourceTemplates.map((t) => t.uriTemplate).sort(), ['canvas://courses/{course_id}/assignments/{assignment_id}', 'canvas://courses/{course_id}/syllabus']);
+  assert.deepEqual(templates.result.resourceTemplates.map((t) => t.uriTemplate).sort(), ['canvas://courses/{course_id}/announcements/{topic_id}', 'canvas://courses/{course_id}/assignments/{assignment_id}', 'canvas://courses/{course_id}/files/{file_id}', 'canvas://courses/{course_id}/pages/{page_url}', 'canvas://courses/{course_id}/syllabus']);
   const listed = await rpc('resources/list', {});
   assert.deepEqual(listed.result.resources, [], 'nothing to list before a token is set');
 });

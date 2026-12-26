@@ -169,6 +169,11 @@ test('the token can come from the environment, a file, or the password store', (
   assert.match(resolveToken({ CANVAS_API_TOKEN_FILE: path.join(os.tmpdir(), 'nope', 'x') }).tokenError, /Couldn't read CANVAS_API_TOKEN_FILE/);
   assert.deepEqual(resolveToken({ CANVAS_TOKEN_STORE: 'keychain' }, { readStore: () => 'from-store' }), { token: 'from-store', tokenSource: 'keychain' });
   assert.match(resolveToken({ CANVAS_TOKEN_STORE: 'keychain' }, { readStore: () => '' }).tokenError, /No Canvas token is saved/);
+  const asked = [];
+  const readStore = (where) => { asked.push(where?.account); return 'x'; };
+  resolveToken({ CANVAS_TOKEN_STORE: 'keychain' }, { readStore });
+  resolveToken({ CANVAS_TOKEN_STORE: 'keychain', CANVAS_ACCOUNT: 'college' }, { readStore });
+  assert.deepEqual(asked, ['canvas', 'canvas-college'], 'a second school has a token of its own');
   const cfg = readConfig({ CANVAS_TOOLS: 'Grades, planner', CANVAS_DISABLE_TOOLS: 'inbox' });
   assert.deepEqual([...cfg.tools], ['grades', 'planner']);
   assert.ok(cfg.disabled.has('inbox'));

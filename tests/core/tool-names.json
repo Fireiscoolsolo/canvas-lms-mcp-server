@@ -26,7 +26,7 @@
   "diff_since_last_check": ["since"],
   "dismiss_global_announcement": ["account_id","notification_id!"],
   "dismiss_planner_item": ["plannable_id!","plannable_type!"],
-  "download_all_course_files": ["content_types","course_id!","dest_dir","max_files"],
+  "download_all_course_files": ["content_types","course_id!","dest_dir","include_coursework","max_files"],
   "download_file": ["dest_dir","file_id!"],
   "download_media_captions": ["dest_dir","media_id!","track_id"],
   "download_submission_attachment": ["filename","url!"],

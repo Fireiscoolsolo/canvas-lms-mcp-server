@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 
 export const SERVICE = 'canvas-lms-mcp';
 export const ACCOUNT = 'canvas';
+/** Where the token of a second school or account is kept: CANVAS_ACCOUNT names it. */
+export const accountName = (name) => (name ? `${ACCOUNT}-${name}` : ACCOUNT);
 
 const PS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command'];
 const VAULT = "[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime];$v=New-Object Windows.Security.Credentials.PasswordVault;";

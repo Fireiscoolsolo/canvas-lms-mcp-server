@@ -425,9 +425,52 @@ export default function register(ctx) {
     },
   });
 
+  const asHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  /**
+   * A course as one page to keep after it closes: syllabus, assignments with your work and the comments, and pages.
+   * Only their text, so nothing in the saved page can run or load from anywhere. Files you handed in go next to it.
+   */
+  async function saveCoursework(course, dir, progress) {
+    const part = parts();
+    const read = (what, p, params) => part.read(what, () => canvas.paginate(`/courses/${course.id}/${p}`, { per_page: 100, ...params }, { max: 500 }), []);
+    const [{ syllabus_body: syllabus }, work, subs, list] = await Promise.all([
+      part.read('the syllabus', () => canvas.get(`/courses/${course.id}`, { include: ['syllabus_body'] }), {}),
+      read('the assignments', 'assignments', { order_by: 'due_at' }),
+      read('your work', 'students/submissions', { student_ids: ['self'], include: ['submission_comments'] }),
+      read('the pages', 'pages', { sort: 'title' }),
+    ]);
+    const mine = new Map(subs.map((s) => [String(s.assignment_id), s]));
+    const out = [];
+    const add = (level, title, ...texts) => out.push(`<h${level}>${asHtml(title)}</h${level}>`, ...texts.filter(Boolean).map((t) => `<p>${asHtml(t)}</p>`));
+    if (syllabus) add(2, 'Syllabus', html2text(syllabus));
+    const files = [];
+    if (work.length) add(2, 'Assignments');
+    for (const x of work) {
+      const s = mine.get(String(x.id)) || {};
+      add(3, x.name, [x.due_at && `Due ${localize(x.due_at)}`, s.score != null ? `${s.score} of ${x.points_possible} points` : x.points_possible != null && `${x.points_possible} points`].filter(Boolean).join(' · '), html2text(x.description || ''));
+      if (s.body || s.url || s.attachments?.length) add(4, 'Your work', html2text(s.body || ''), s.url);
+      for (const f of s.attachments || []) {
+        const name = f.display_name || `file-${f.id}`;
+        const there = path.join(dir, 'Your work', safeFileName(name));
+        const saved = fs.statSync(there, { throwIfNoEntry: false })?.size === f.size ? { saved_to: there } : await part.read(`your file ${name}`, () => saveDownload({ url: f.url, dir: path.dirname(there), name, contentType: f['content-type'] }));
+        if (saved) { files.push(path.relative(dir, saved.saved_to)); out.push(`<p>File: ${asHtml(files.at(-1))}</p>`); }
+      }
+      if (s.submission_comments?.length) add(4, 'Comments', ...s.submission_comments.map((c) => `${c.author_name || 'Someone'}: ${c.comment}`));
+    }
+    if (list.length) add(2, 'Pages');
+    for (const [i, p] of list.entries()) {
+      progress(i, list.length, `Saving ${p.title}`);
+      const page = await part.read(`page ${p.title}`, () => canvas.get(`/courses/${course.id}/pages/${encodeURIComponent(p.url)}`));
+      if (page) add(3, page.title, html2text(page.body || ''));
+    }
+    const text = `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>${asHtml(course.name)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem}p{white-space:pre-wrap}</style></head><body>\n<h1>${asHtml(course.name)}</h1>\n<p>Saved from Canvas on ${today()}.</p>\n${out.join('\n')}\n</body></html>\n`;
+    const saved = await saveDownload({ text, dir, name: `${course.name} ${today()}.html`, contentType: 'text/html' });
+    return { link: saved.link, coursework: omitEmpty({ file: saved.saved_to, assignments: work.length, pages: list.length, your_files: files, could_not_read: part.list() }) };
+  }
+
   tool({
     name: 'download_all_course_files', group: N, local: true,
-    schema: { course_id: COURSE, dest_dir: z.string().optional(), max_files: z.number().int().positive().optional().describe('Default 50'), content_types: z.array(z.string()).optional() },
+    schema: { course_id: COURSE, dest_dir: z.string().optional(), max_files: z.number().int().positive().optional().describe('Default 50'), content_types: z.array(z.string()).optional(), include_coursework: z.boolean().optional() },
     handler: async (a, { progress }) => {
       const { rows: files, note } = await courseFiles(a.course_id, { content_types: a.content_types }, a.max_files || 50);
       const course = await canvas.get(`/courses/${a.course_id}`);
@@ -448,8 +491,9 @@ export default function register(ctx) {
           saved.push({ file: path.relative(dir, r.saved_to), bytes: r.bytes });
         } catch (e) { failed.push({ file: f.display_name, error: e.message }); }
       }
+      const kept = a.include_coursework ? await saveCoursework(course, dir, progress) : null;
       progress(files.length, files.length, 'Done');
-      return ok({ course: course.name, note: note || undefined, directory: dir, downloaded: saved.length, already_there: there || undefined, failed: failed.length, files: saved, failures: failed }, null, { links: saved.length ? [folderLink(dir, `${course.name} files`)] : [] });
+      return ok({ course: course.name, note: note || undefined, coursework: kept?.coursework, directory: dir, downloaded: saved.length, already_there: there || undefined, failed: failed.length, files: saved, failures: failed }, null, { links: [saved.length && folderLink(dir, `${course.name} files`), kept?.link].filter(Boolean) });
     },
   });
 
@@ -511,7 +555,7 @@ export default function register(ctx) {
         courses: rows,
         checklist: [
           'Finish or ask about anything still due or missing (missing work often counts as zero once grades are final).',
-          'Save copies of notes, slides and your own submissions before courses close: export_all_courses packages every course, or download_all_course_files saves one course\'s files.',
+          'Save copies of notes, slides and your own submissions before courses close: export_all_courses packages every course, or download_all_course_files with include_coursework saves one course\'s files, instructions, comments and your own work in a form you can read without Canvas.',
           'Check grades with get_course_grade_breakdown and message a teacher (send_message) about anything that looks wrong before final grades post.',
         ],
       });

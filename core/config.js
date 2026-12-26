@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeBase } from './canvas-client.js';
-import { readStoredToken, storeName } from './token-store.js';
+import { accountName, readStoredToken, storeName } from './token-store.js';
 import { resolveProfile, profileById, profileChoices, FALLBACK_PROFILE, isUnset as blank } from './profiles.js';
 
 const list = (v) => {
@@ -49,7 +49,7 @@ function findToken(env, { readStore = readStoredToken } = {}) {
   }
   if (STORE_NAMES.test(String(env.CANVAS_TOKEN_STORE || ''))) {
     try {
-      const token = readStore();
+      const token = readStore({ account: accountName(env.CANVAS_ACCOUNT) });
       return token ? { token, tokenSource: 'keychain' } : { token: '', tokenSource: 'keychain', tokenError: `No Canvas token is saved in ${storeName()}. Run: npx canvas-lms-mcp-local setup` };
     } catch (e) {
       return { token: '', tokenSource: 'keychain', tokenError: e.message };
