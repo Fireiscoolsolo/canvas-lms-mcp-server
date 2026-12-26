@@ -64,3 +64,69 @@ test('the pages can be used with a keyboard and a screen reader', () => {
     assert.match(html, /id="theme"[^>]*aria-label="Dark mode"[^>]*aria-pressed=/, f);
   }
 });
+
+const base = () => /<loc>([^<]+)<\/loc>/.exec(read('sitemap.xml'))[1];
+const addressOf = (f) => base() + f.replace(/index\.html$/, '');
+
+test('search engines get one address per page, and a sitemap with all of them', () => {
+  const listed = [...read('sitemap.xml').matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]).sort();
+  const wanted = pages.filter((f) => f !== '404.html' && !/name="robots" content="noindex"/.test(read(f)));
+  assert.deepEqual(listed, wanted.map(addressOf).sort());
+  for (const f of wanted) {
+    assert.ok(read(f).includes(`<link rel="canonical" href="${addressOf(f)}">`), `${f} names its own address`);
+    assert.match(read(f), /<meta name="description" content="[^"]{50,}">/, f);
+    assert.match(/<title>([^<]+)/.exec(read(f))[1], /Canvas/, f);
+  }
+});
+
+test('a shared link has its own title and a described picture', () => {
+  for (const f of pages.filter((p) => /og:image"/.test(read(p)))) {
+    for (const tag of ['property="og:image:alt"', 'name="twitter:title"', 'name="twitter:description"']) assert.match(read(f), new RegExp(`<meta ${tag} content="[^"]{10,}">`), `${f}: ${tag}`);
+  }
+});
+
+test('the front pages say what MCP is and start with a student, not with GitHub', () => {
+  for (const f of landing) {
+    assert.match(read(f), /MCP is how Claude and ChatGPT connect to other apps/, f);
+    const hero = read(f).slice(read(f).indexOf('class="hero"'), read(f).indexOf('</header>'));
+    assert.doesNotMatch(hero, /View on GitHub/, f);
+    assert.doesNotMatch(read(f), /Nuclear option/, f);
+  }
+});
+
+test('tabs work with arrow keys and name their panel, and moving pages respect "reduce motion"', () => {
+  for (const f of pages) {
+    const html = read(f);
+    for (const [tag] of html.matchAll(/<button role="tab"[^>]*>/g)) {
+      const id = /aria-controls="([^"]+)"/.exec(tag)?.[1];
+      assert.ok(id, `${f}: ${tag}`);
+      assert.match(html, new RegExp(`role="tabpanel"[^>]*id="${id}"|id="${id}"[^>]*role="tabpanel"`), `${f}: ${id}`);
+      assert.match(html, /ArrowRight/, f);
+    }
+    if (/scroll-behavior:\s*smooth/.test(html)) assert.match(html, /@media \(prefers-reduced-motion:\s*no-preference\)\s*\{\s*html\{scroll-behavior:smooth\}/, f);
+  }
+});
+
+test('the long reference parts of the home page start closed', () => {
+  const html = read('index.html');
+  for (const id of ['config', 'tools', 'help', 'multi'].filter((x) => html.includes(`<section id="${x}"`))) {
+    const at = html.indexOf(`id="${id}"`);
+    assert.match(html.slice(at, at + 1200), /<details class="more"[^>]*>/, id);
+  }
+});
+
+test('the README starts with its own title and four badges, and says how to help', () => {
+  const readme = fs.readFileSync(path.join(docs, '..', 'README.md'), 'utf8');
+  assert.ok(readme.indexOf('\n# ') < readme.indexOf('[!TIP]'), 'the other edition comes after the title');
+  assert.ok((readme.match(/^\[!\[/gm) || []).length <= 4);
+  assert.match(readme, /\]\(CONTRIBUTING\.md\)/);
+});
+
+test('every command of this edition named on the pages and in the README exists', () => {
+  const root = path.join(docs, '..');
+  const name = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).name;
+  const known = new Set(fs.readFileSync(path.join(root, 'cli.js'), 'utf8').split('\n').filter((l) => l.startsWith(`  ${name}`) || l.startsWith(`  npx ${name}`)).join(' ').match(/[a-z][a-z-]+/g));
+  for (const [f, text] of [...pages.map((p) => [p, read(p)]), ['README.md', fs.readFileSync(path.join(root, 'README.md'), 'utf8')]]) {
+    for (const [, cmd] of text.matchAll(new RegExp(`(?:<code>|<\\/button>|\`|^)(?:npx (?:-y )?)?${name}(?:@latest)? ([a-z][a-z-]+)`, 'gm'))) assert.ok(known.has(cmd), `${f}: ${name} ${cmd}`);
+  }
+});
