@@ -2,6 +2,7 @@
 // Pure functions over the downloaded bytes, so they can be unit tested without Canvas.
 // The PDF and Office readers are large, so they load the first time a file needs them, not at server start.
 const loadZip = async () => (await import('jszip')).default;
+// unpdf stays on 1.8: from 2.0 it needs Node 24, and people run this on 18 and up. Raise both together.
 const loadPdf = () => import('unpdf');
 
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
