@@ -282,10 +282,12 @@ mkdir canvas-mcp
 cd canvas-mcp
 canvas-lms-mcp-remote init</pre>
       <p style="margin-top:10px">That folder holds your settings. Prefer git? <code>git clone</code> the repo and run <code>npm install</code> instead.</p>
+      <p class="tip"><a href="mailto:fireiscoolsolo@gmail.com?subject=Canvas%20MCP%20Remote%3A%20stuck%20on%20step%201">Stuck here?</a></p>
     </div></div>
     <div class="step"><div>
       <h3>Create a Canvas token</h3>
       <p>In Canvas, go to <b>Account → Settings → Approved Integrations → + New Access Token</b>. Copy it right away, because Canvas only shows it once. Student tokens stop working after about a month, and then you make a new one.</p>
+      <p class="tip"><a href="mailto:fireiscoolsolo@gmail.com?subject=Canvas%20MCP%20Remote%3A%20stuck%20on%20step%202">Stuck here?</a></p>
     </div></div>
     <div class="step"><div>
       <h3>Set up ngrok</h3>
@@ -293,12 +295,13 @@ canvas-lms-mcp-remote init</pre>
 <p>On Windows:</p>
 <pre><button class="copy">Copy</button>winget install --id Ngrok.Ngrok -e
 ngrok update
-ngrok config add-authtoken &lt;your-ngrok-token&gt;</pre>
+ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN</pre>
       <p style="margin-top:10px">Don't skip <code>ngrok update</code>: the winget version is often too old for ngrok's free plan (<code>ERR_NGROK_121</code>).</p>
       <p>On a Mac, with <a href="https://brew.sh">Homebrew</a>:</p>
 <pre><button class="copy">Copy</button>brew install ngrok
-ngrok config add-authtoken &lt;your-ngrok-token&gt;</pre>
+ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN</pre>
       <p style="margin-top:10px">On Linux, install it from <a href="https://ngrok.com/download">ngrok's download page</a>, then run the same last line.</p>
+      <p class="tip"><a href="mailto:fireiscoolsolo@gmail.com?subject=Canvas%20MCP%20Remote%3A%20stuck%20on%20step%203">Stuck here?</a></p>
     </div></div>
     <div class="step"><div>
       <h3>Configure <code>.env</code></h3>
@@ -308,6 +311,7 @@ CANVAS_BASE_URL=https://yourschool.instructure.com
 CANVAS_MCP_PUBLIC_URL=https://your-domain.ngrok-free.dev
 CANVAS_MCP_PASSWORD=choose_a_long_random_password
 CANVAS_MCP_CLUSTER_SECRET=generate_a_long_random_secret</pre>
+      <p class="tip"><a href="mailto:fireiscoolsolo@gmail.com?subject=Canvas%20MCP%20Remote%3A%20stuck%20on%20step%204">Stuck here?</a></p>
     </div></div>
     <div class="step"><div>
       <h3>Start it</h3>
@@ -315,6 +319,7 @@ CANVAS_MCP_CLUSTER_SECRET=generate_a_long_random_secret</pre>
 canvas-lms-mcp-remote install-service</pre>
       <p style="margin-top:10px"><code>doctor</code> checks your settings, token and tunnel and says how to fix anything wrong. <code>install-service</code> starts the server now and every time you sign in, on Windows, Linux or macOS. From source, use <code>node cli.js doctor</code> and <code>node cli.js install-service</code>.</p>
       <p style="margin-top:10px">Then open <code>https://&lt;your-domain&gt;/status</code> and enter your password to check it's online.</p>
+      <p class="tip"><a href="mailto:fireiscoolsolo@gmail.com?subject=Canvas%20MCP%20Remote%3A%20stuck%20on%20step%205">Stuck here?</a></p>
     </div></div>
     <div class="step"><div>
       <h3>Connect your AI app, on every device</h3>
@@ -322,6 +327,7 @@ canvas-lms-mcp-remote install-service</pre>
       <p>Then ask <b>“What's due this week?”</b> If it can't find Canvas, ask it to run <code>test_connection</code>.</p>
       <p style="margin-top:10px"><b>ChatGPT desktop app:</b> open <b>Settings → Plugins</b>, go to the <b>MCPs</b> tab and click <b>Add → Add MCP server</b>. Choose <b>Streamable HTTP</b>, paste the same URL, add the header <code>ngrok-skip-browser-warning</code> with the value <code>1</code>, and click <b>Save</b>. Then click <b>Authenticate</b> and log in with your password.</p>
       <p style="margin-top:10px">Command-line and editor clients: add an <b>HTTP</b> MCP server named <code>canvas</code> with the same URL.</p>
+      <p class="tip"><a href="mailto:fireiscoolsolo@gmail.com?subject=Canvas%20MCP%20Remote%3A%20stuck%20on%20step%206">Stuck here?</a></p>
     </div></div>
   </div>
 </div></section>

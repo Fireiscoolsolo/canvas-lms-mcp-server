@@ -130,3 +130,10 @@ test('every command of this edition named on the pages and in the README exists'
     for (const [, cmd] of text.matchAll(new RegExp(`(?:<code>|<\\/button>|\`|^)(?:npx (?:-y )?)?${name}(?:@latest)? ([a-z][a-z-]+)`, 'gm'))) assert.ok(known.has(cmd), `${f}: ${name} ${cmd}`);
   }
 });
+
+test('commands to copy hold no <placeholder>, which PowerShell refuses, and every setup step has a way to ask for help', () => {
+  const html = read('index.html');
+  for (const [, block] of html.matchAll(/<pre>([\s\S]*?)<\/pre>/g)) assert.doesNotMatch(block, /&lt;/, block.slice(0, 120));
+  const setup = html.slice(html.indexOf('<section id="setup">'), html.indexOf('</section>', html.indexOf('<section id="setup">')));
+  assert.ok(setup.split('Stuck here?').length - 1 >= 3);
+});

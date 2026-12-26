@@ -124,12 +124,12 @@ In Canvas, go to **Account → Settings → Approved Integrations → + New Acce
 ```powershell
 winget install --id Ngrok.Ngrok -e
 ngrok update                                   # the winget version is often too old (ERR_NGROK_121)
-ngrok config add-authtoken <your-ngrok-authtoken>
+ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN
 ```
 On a Mac, with [Homebrew](https://brew.sh):
 ```bash
 brew install ngrok
-ngrok config add-authtoken <your-ngrok-authtoken>
+ngrok config add-authtoken YOUR_NGROK_AUTHTOKEN
 ```
 On Linux, install it from [ngrok's download page](https://ngrok.com/download), then run the same `ngrok config add-authtoken` line.
 
