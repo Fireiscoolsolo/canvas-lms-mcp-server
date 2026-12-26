@@ -302,9 +302,10 @@ async function main() {
       resourceName: 'Canvas LMS',
       clientRegistrationOptions: { clientSecretExpirySeconds: 0 }, // or apps with a secret stop working after 30 days
     };
-    // The SDK's own answer, plus the promise that sign-in answers name this server (RFC 9207).
+    // The SDK's own answer, plus the promise that sign-in answers name this server (RFC 9207), and offline_access: every
+    // sign-in here lasts anyway, but Claude and ChatGPT ask for that only where it's offered.
     app.get('/.well-known/oauth-authorization-server', (_req, res) => {
-      res.set('Access-Control-Allow-Origin', '*').json({ ...createOAuthMetadata(routes), authorization_response_iss_parameter_supported: true });
+      res.set('Access-Control-Allow-Origin', '*').json({ ...createOAuthMetadata(routes), scopes_supported: ['canvas', 'offline_access'], authorization_response_iss_parameter_supported: true });
     });
     app.use(mcpAuthRouter(routes));
     // The password forms are the one unthrottled surface an internet visitor
@@ -414,14 +415,16 @@ async function main() {
   // notifications (spec-optional). This server never pushes anything to the
   // client, and a request designed to stay open forever would hold a server
   // open for nothing. Reject it fast instead of letting it hang.
-  app.get('/mcp', (_req, res) => {
-    res.set('Allow', 'POST, DELETE');
-    res.status(405).json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Method Not Allowed: server-initiated streams are not supported' } });
-  });
+  // DELETE ends a session, and there are none here.
+  const onlyPost = (_req, res) => {
+    res.set('Allow', 'POST');
+    res.status(405).json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Method Not Allowed: this server only answers POST' } });
+  };
+  app.get('/mcp', onlyPost);
+  app.delete('/mcp', onlyPost);
   app.use('/mcp', (req, res, next) => (originAllowed(req.headers.origin) ? next()
     : res.status(403).json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'This website may not use this server. Its owner can add it to CANVAS_MCP_ALLOWED_ORIGINS.' } })));
   app.post('/mcp', mcpAuthMiddleware, express.json({ limit: MCP_BODY_LIMIT }), (_req, res, next) => { answering++; res.on('close', () => { answering--; }); next(); }, processMcp);
-  app.delete('/mcp', mcpAuthMiddleware, processMcp);
   // Public, so the setup app and uptime checkers can see the server is up. It says nothing about your account.
   // Anyone can call this, so through the tunnel it only says the server is up. The version and whether sign-in is on
   // are for doctor and status on this computer: a loopback connection that no proxy forwarded.

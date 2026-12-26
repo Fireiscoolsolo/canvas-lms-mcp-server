@@ -349,7 +349,9 @@ test('/mcp refuses anyone who has not signed in', { timeout: 30000 }, async () =
       req.on('error', reject);
       req.end(method === 'POST' ? JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) : undefined);
     });
-    for (const method of ['POST', 'DELETE']) {
+    // No streams and no sessions here, so nothing but POST has an answer, signed in or not.
+    for (const method of ['GET', 'DELETE']) assert.equal((await ask(method)).status, 405, method);
+    for (const method of ['POST']) {
       for (const headers of [{}, { Authorization: 'Bearer made-up' }, { Authorization: `Bearer ${GOOD.CANVAS_MCP_PASSWORD}` }, { 'X-Cluster-Secret': GOOD.CANVAS_MCP_CLUSTER_SECRET }]) {
         const r = await ask(method, headers);
         assert.equal(r.status, 401, `${method} ${JSON.stringify(headers)}: ${r.body}`);
@@ -398,6 +400,7 @@ test('what a stranger can send, and what they learn from it', { timeout: 40000 }
     assert.match(front.headers.get('strict-transport-security'), /max-age=/);
     const meta = await (await fetch(`${base}/.well-known/oauth-authorization-server`)).json();
     assert.equal(meta.authorization_response_iss_parameter_supported, true);
+    assert.deepEqual(meta.scopes_supported, ['canvas', 'offline_access'], 'Claude and ChatGPT ask to stay signed in only where it is offered');
     assert.equal(meta.issuer, `${PUBLIC}/`);
     assert.match(meta.registration_endpoint, /\/register$/);
 

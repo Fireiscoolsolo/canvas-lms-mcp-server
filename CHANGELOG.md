@@ -27,6 +27,7 @@ Update every computer in your group on the same day. Sign-ins are now saved as h
 - When ngrok's monthly limit is reached, `status` and `doctor` say that, instead of blaming the secret or the address.
 - A mistake in the public address, tunnel name or two-factor secret is explained before the server starts. `/mcp` at the end of the address is removed.
 - An app that lost its connection during a refresh stays signed in. Signing an app out keeps its registration, so it asks for the password again instead of failing. Apps with a secret no longer stop after 30 days.
+- Claude and ChatGPT are told that a sign-in here lasts (`offline_access`), so stricter apps don't sign you out after an hour.
 - A tool call in progress is finished before the server stops or hands over.
 - ngrok from the Microsoft Store is found, a Linux folder with a space in its name works, and a password with quotes in it is saved as shown.
 - **Grades the way Canvas counts them:** group weights, dropped scores, extra credit, excused work and pass/fail courses.

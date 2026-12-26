@@ -200,6 +200,7 @@ test('only the scope this server has is granted', async () => {
   const s = setup();
   try {
     const app = s.register({ client_name: 'App', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] });
+    assert.equal((await s.signIn(app, { scope: 'canvas offline_access' })).scope, 'canvas', 'staying signed in is how it always works, not something a token can do');
     const odd = await s.signIn(app, { scope: 'anything at-all' });
     assert.ok(!String(odd.scope || '').includes('anything'));
     const normal = await s.signIn(app, { scope: 'canvas' });

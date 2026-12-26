@@ -48,6 +48,6 @@ export default function register(ctx) {
   tool({
     name: 'get_new_quiz_items', group: F,
     schema: { course_id: COURSE, quiz_id: ID },
-    handler: async (a) => ok(`Canvas doesn't share the questions of New Quizzes outside its own pages. After the quiz closes, your teacher may let you review them at ${ctx.BASE}/courses/${a.course_id}/assignments/${a.quiz_id}.`),
+    handler: async (a) => ok(`Canvas doesn't share the questions of New Quizzes outside its own pages. After the quiz closes, your score is with your other grades, and your teacher may let you review the questions at ${ctx.BASE}/courses/${a.course_id}/assignments/${a.quiz_id}.`),
   });
 }
