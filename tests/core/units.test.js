@@ -162,7 +162,7 @@ test('the token can come from the environment, a file, or the password store', (
   const f = path.join(os.tmpdir(), `canvas-token-${process.pid}.txt`);
   fs.writeFileSync(f, 'from-file\n');
   try {
-    assert.deepEqual(resolveToken({ CANVAS_API_TOKEN_FILE: f }), { token: 'from-file', tokenSource: 'file' });
+    assert.deepEqual(resolveToken({ CANVAS_API_TOKEN_FILE: f }), { token: 'from-file', tokenSource: 'file', tokenFile: f });
   } finally {
     fs.rmSync(f);
   }

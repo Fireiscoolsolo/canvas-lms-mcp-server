@@ -368,7 +368,7 @@ test('a folder inside the download folder works, by name or by full path', async
 });
 
 test('a relative download folder is not nested inside itself', async () => {
-  const { client, dir, close } = await connect({ override: fileRecord, env: (d) => ({ CANVAS_DOWNLOAD_DIR: path.relative(process.cwd(), path.join(d, 'relative')) }) });
+  const { client, dir, close } = await connect({ override: fileRecord, env: { CANVAS_DOWNLOAD_DIR: 'relative' } });
   try {
     await client.callTool({ name: 'download_all_course_files', arguments: { course_id: '1' } });
     assert.ok(fs.existsSync(path.join(dir, 'relative', 'BIO-101')), 'saved under the folder itself');

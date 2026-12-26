@@ -185,6 +185,11 @@ const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH
 
 const timedOut = (e) => e?.name === 'TimeoutError' || e?.name === 'AbortError';
 
+const codeOf = (e) => { const c = e?.cause || e; return c?.code || c?.errors?.[0]?.code || ''; };
+const badCertificate = (e) => /CERT|SELF_SIGNED|UNABLE_TO_|ERR_TLS|ERR_SSL/.test(codeOf(e));
+/** Asking again can't help: Canvas had its full time already, nothing has that address, or its certificate is refused. */
+const pointless = (e) => timedOut(e) || codeOf(e) === 'ENOTFOUND' || badCertificate(e);
+
 /** True when a failed fetch provably never reached the server. Trying several addresses fails with a list of errors. */
 export function neverSent(e) {
   const c = e?.cause || e;
@@ -207,9 +212,12 @@ export function networkError(e, { url, base = '', attempts = 1, timeoutMs = 0 })
     return new CanvasError(`${isCanvas ? 'Canvas' : host || 'The server'} didn't answer within ${Math.round(timeoutMs / 1000)} seconds${tries}. It may be slow or down; try again shortly.`, { url, code: 'TIMEOUT', host, attempts });
   }
   const c = e?.cause || e;
-  const code = c?.code || c?.errors?.[0]?.code || '';
+  const code = codeOf(e);
   const reason = hideAddresses(c?.message || e?.message);
-  const help = isCanvas ? `Check your internet connection and the school address (${base}).` : 'Check your internet connection.';
+  const help = badCertificate(e)
+    ? 'The security certificate that came back isn\'t the real one, so nothing was sent. School networks, VPNs and some antivirus programs replace it. Try another network, such as your phone\'s, and check that this computer\'s date is right.'
+    : isCanvas && code === 'ENOTFOUND' ? `There is nothing at that address right now. Check that ${base} is spelled the way your browser shows it, and that you are online.`
+    : isCanvas ? `Check your internet connection and the school address (${base}).` : 'Check your internet connection.';
   return new CanvasError(`Couldn't reach ${isCanvas ? `Canvas at ${host}` : host || 'the server'} (${code ? `${code}: ` : ''}${reason})${tries}. ${help}`, { url, code, host, attempts });
 }
 
@@ -229,20 +237,21 @@ export async function fetchWithRetry(fetchImpl, url, init, { retries = 3, base =
       return await fetchImpl(url, { ...request, signal: limitFor(timeoutMs, stop, cuttable) });
     } catch (e) {
       checkStopped(stop);
-      if (attempt > retries || timedOut(e)) throw networkError(e, { url, base, attempts: attempt, timeoutMs });
+      if (attempt > retries || pointless(e)) throw networkError(e, { url, base, attempts: attempt, timeoutMs });
       await sleep(500 * attempt);
     }
   }
 }
 
 export class CanvasClient {
-  constructor({ api, token, ttl, base = '', fetchImpl = fetch, timeoutMs = 60000 }) {
+  constructor({ api, token, ttl, base = '', fetchImpl = fetch, timeoutMs = 60000, readTimeoutMs = Math.min(timeoutMs, 30000) }) {
     this.api = api;
     this.token = token;
     this.ttl = ttl;
     this.base = base;
     this.fetch = fetchImpl;
     this.timeoutMs = timeoutMs;
+    this.readTimeoutMs = readTimeoutMs; // shorter, because every other question waits behind a read
     this.cache = new Map();          // key -> { at, data }
     this.chain = Promise.resolve();  // serialization queue
     this.lastCost = null;
@@ -314,14 +323,23 @@ export class CanvasClient {
           h['Content-Type'] = 'application/json';
           payload = JSON.stringify(body);
         }
+        const limit = method === 'GET' ? this.readTimeoutMs : this.timeoutMs;
         let res;
+        let text = '';
+        let answered = false;
         try {
           // A read can be cut off when its call stops. A write never is: it either reaches Canvas whole or not at all.
-          res = await this.fetch(url, { method, headers: h, body: payload, signal: limitFor(this.timeoutMs, stop, method === 'GET') });
+          res = await this.fetch(url, { method, headers: h, body: payload, signal: limitFor(limit, stop, method === 'GET') });
+          answered = true;
+          // Read here, so an answer that breaks off part way counts as a failed try.
+          if (!res.ok) text = await res.text().catch(() => '');
+          else if (expectJson) text = await res.text();
         } catch (e) {
           checkStopped(stop);
-          if (attempt <= retries && (idempotent || neverSent(e))) { await sleep(500 * attempt); continue; }
-          throw networkError(e, { url, base: this.base, attempts: attempt, timeoutMs: this.timeoutMs });
+          if (attempt <= retries && !pointless(e) && (idempotent || (!answered && neverSent(e)))) { await sleep(500 * attempt); continue; }
+          const problem = networkError(e, { url, base: this.base, attempts: attempt, timeoutMs: limit });
+          if (method !== 'GET' && (answered || !(neverSent(e) || badCertificate(e)))) problem.message += ' Canvas\'s answer was lost, so this may have gone through. Look in Canvas before trying it again.';
+          throw problem;
         }
 
         const cost = res.headers.get('x-request-cost');
@@ -338,13 +356,10 @@ export class CanvasClient {
         if (res.status >= 500 && idempotent && attempt <= retries) { await sleep(1000 * attempt); continue; }
 
         if (!res.ok) {
-          let b = '';
-          try { b = await res.text(); } catch { /* ignore */ }
-          throw new CanvasError(explainStatus(res.status, url, b, { base: this.base }), { status: res.status, url, body: b, ...(tokenRejected(res.status, b) ? { code: 'TOKEN' } : {}) });
+          throw new CanvasError(explainStatus(res.status, url, text, { base: this.base }), { status: res.status, url, body: text, ...(tokenRejected(res.status, text) ? { code: 'TOKEN' } : {}) });
         }
 
         if (!expectJson) return { res, data: null, link: res.headers.get('link') };
-        const text = await res.text();
         let data = null;
         if (text) {
           try { data = JSON.parse(text); }
@@ -402,8 +417,13 @@ export class CanvasClient {
     return sliced;
   }
 
-  // Any change drops the whole cache, so the next read after a submit, post or edit always sees the new state.
-  async post(p, body, params, options) { this.cache.clear(); return (await this.raw('POST', p, { body, params, ...options })).data; }
-  async put(p, body, params) { this.cache.clear(); return (await this.raw('PUT', p, { body, params })).data; }
-  async del(p, params) { this.cache.clear(); return (await this.raw('DELETE', p, { params })).data; }
+  // Any change drops the whole cache, so the next read after a submit, post or edit always sees the new state. It is
+  // dropped again at the end, because a read already waiting in the queue stores the old state in between.
+  async change(method, p, options) {
+    this.cache.clear();
+    try { return (await this.raw(method, p, options)).data; } finally { this.cache.clear(); }
+  }
+  async post(p, body, params, options) { return this.change('POST', p, { body, params, ...options }); }
+  async put(p, body, params) { return this.change('PUT', p, { body, params }); }
+  async del(p, params) { return this.change('DELETE', p, { params }); }
 }

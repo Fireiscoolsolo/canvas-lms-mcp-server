@@ -184,6 +184,16 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
     return ok(details, `${HEADINGS[outcome]}\nShow these details to the user and ask whether to go ahead. If they say yes, call ${name} again with the same arguments, confirm=true and confirm_token="${issueToken(key, state)}". It works once, for exactly this request, for ${TOKEN_MINUTES} minutes.`);
   }
 
+  /** Say which arguments did nothing, or a list asked for with a filter that doesn't exist would pass for a filtered one. */
+  function noteIgnored(result, name, ignored) {
+    const first = result?.content?.[0];
+    if (ignored.length && first?.type === 'text') first.text = `Heads-up: ${name} has no ${ignored.map((k) => JSON.stringify(k.slice(0, 40))).join(' or ')}, so that was ignored and this answer isn't filtered by it.\n\n${first.text}`;
+    return result;
+  }
+
+  /** An error may quote the request, and the request carries the token. */
+  const failSafely = (message) => fail(cfg.token ? String(message).split(cfg.token).join('[your token]') : message);
+
   function finish(result) {
     const first = result?.content?.[0];
     if (first?.type === 'text') {
@@ -243,10 +253,12 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
     server.registerTool(name, {
       title: titleFor(name),
       description: desc,
-      inputSchema: shape,
+      inputSchema: z.object(shape).passthrough(), // unknown arguments are kept only to say that they did nothing
       ...(output ? { outputSchema: output } : {}),
       annotations: { ...annotationsFor({ name, write, confirm, offline, local }), ...doc.annotations },
-    }, async (args = {}, extra = {}) => {
+    }, async (given = {}, extra = {}) => {
+      const args = Object.fromEntries(Object.entries(given).filter(([k]) => Object.hasOwn(shape, k)));
+      const ignored = Object.keys(given).filter((k) => !Object.hasOwn(shape, k)).slice(0, 5);
       // How this call was confirmed and how it ended, for the change log. 'preview' and 'skip' changed nothing.
       const asks = Boolean(gated(args));
       const track = { outcome: null, confirmed_by: asks ? null : 'not needed' };
@@ -255,7 +267,7 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
         if (changeLog && changes && !['preview', 'skip'].includes(track.outcome)) {
           changeLog.record({ tool: name, outcome: track.outcome || (result?.isError ? 'failed' : 'done'), confirmed_by: track.confirmed_by || 'not asked', args });
         }
-        return result;
+        return noteIgnored(result, name, ignored);
       };
       const run = async (signal) => {
         try {
@@ -271,8 +283,8 @@ export function createRegistry({ server, canvas, cfg, dates, elicitation = true,
         } catch (e) {
           if (e?.code === 'BLOCKED') track.outcome = 'refused';
           if (e?.code !== 'STOPPED') logFailure(name, e);
-          if (e instanceof CanvasError) return fail(e.message);
-          return fail(`${name} failed: ${e.message}`);
+          if (e instanceof CanvasError) return failSafely(e.message);
+          return failSafely(`${name} failed: ${e.message}`);
         }
       };
       // A change to Canvas always runs to the end, so it never stops between its steps.

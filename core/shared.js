@@ -174,7 +174,7 @@ function writeNew(folder, name, data) {
 
 // What an upload must never pick up, whoever asks: files that hold keys or sign-ins, and the folders that keep them.
 // A block list, not an allow list, because schoolwork can be anywhere: Documents, Desktop, OneDrive.
-const PRIVATE_NAMES = /^(\.env(\..*)?|\.npmrc|\.netrc|\.pgpass|\.git-credentials|oauth-store\.json(\..*)?|login-history\.json|supervisor-state\.json|alerts-state\.json|changes(\.old)?\.jsonl|claude_desktop_config\.json|ngrok\.yml|id_(rsa|dsa|ecdsa|ed25519)|.+\.(pem|pfx|p12|ppk|kdbx))$/i;
+const PRIVATE_NAMES = /^(\.env(\..*)?|\.npmrc|\.netrc|\.pgpass|\.git-credentials|oauth-store\.json(\..*)?|login-history\.json|supervisor-state\.json|alerts-state\.json|changes(\.old)?\.jsonl|claude_desktop_config\.json|\.claude\.json|\.?mcp(-config|_config)?\.json|\.pypirc|consolehost_history\.txt|login data|ngrok\.yml|id_(rsa|dsa|ecdsa|ed25519)|.+\.(pem|pfx|p12|ppk|kdbx))$/i;
 const PRIVATE_FOLDERS = [
   '/.ssh/', '/.aws/', '/.azure/', '/.gnupg/', '/.kube/', '/.docker/', '/.mozilla/', '/.config/google-chrome/', '/.config/chromium/',
   '/.claude/', '/.codex/', '/.cursor/', '/.gemini/', '/.codeium/', '/.lmstudio/', '/.config/claude/',
@@ -184,6 +184,8 @@ const PRIVATE_FOLDERS = [
   '/library/application support/google/chrome/', '/library/application support/firefox/', '/library/application support/microsoft edge/',
   '/library/application support/cursor/', '/library/application support/windsurf/', '/library/application support/ngrok/',
   '/library/application support/bravesoftware/', '/library/application support/arc/', '/library/safari/', '/library/cookies/',
+  '/.config/gh/', '/github cli/', '/gcloud/', '/.password-store/', '/share/keyrings/', '/.config/code/user/', '/.copilot/',
+  '/opera software/', '/.config/opera/', '/psreadline/', '/appdata/roaming/windsurf/', '/.config/windsurf/', '/application support/windsurf/',
   '/.config/ngrok/', '/.config/devin/',
 ];
 
@@ -216,8 +218,9 @@ export function createShared({ canvas, cfg, dates, fileLink = localFileLink, fet
     const real = realPath(abs);
     const saved = cfg.downloadDir ? realPath(cfg.downloadDir) : null;
     const settings = privateDirs.some((d) => isInside(realPath(d), real)) && !(saved && isInside(saved, real));
+    const holdsToken = Boolean(cfg.tokenFile) && realPath(cfg.tokenFile) === real;
     const looksPrivate = (p) => PRIVATE_NAMES.test(path.basename(p)) || PRIVATE_FOLDERS.some((f) => p.replace(/\\/g, '/').toLowerCase().includes(f));
-    if (settings || looksPrivate(abs) || looksPrivate(real)) {
+    if (settings || holdsToken || looksPrivate(abs) || looksPrivate(real)) {
       throw new CanvasError(`Refused: ${path.basename(abs)} looks like a private file (keys, sign-ins or this server's settings), so it won't be uploaded to Canvas. Nothing was sent.`, { code: 'BLOCKED' });
     }
   }

@@ -14,6 +14,7 @@
 //   CANVAS_MAX_RESPONSE_CHARS  Longest answer a tool returns before it is cut, in characters. Default: 100000
 //   CANVAS_IP_FAMILY       4 or 6 uses only that kind of address. Default: both
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { normalizeBase } from './canvas-client.js';
 import { readStoredToken, storeName } from './token-store.js';
@@ -25,11 +26,19 @@ const list = (v) => {
 };
 
 /** Where the token comes from, and the token itself. Never throws: problems come back as `tokenError`. */
-export function resolveToken(env = process.env, { readStore = readStoredToken } = {}) {
+export function resolveToken(env = process.env, options = {}) {
+  const found = findToken(env, options);
+  // Anything else would end up inside a network error, together with the token.
+  if (/[^\x21-\x7e]/.test(found.token)) return { ...found, token: '', tokenError: 'The Canvas token has a space, a line break or a special character in it, so it was copied wrong. Copy it again from Canvas, with nothing before or after it.' };
+  return found;
+}
+
+function findToken(env, { readStore = readStoredToken } = {}) {
   if (env.CANVAS_API_TOKEN) return { token: String(env.CANVAS_API_TOKEN).trim(), tokenSource: 'env' };
   if (env.CANVAS_API_TOKEN_FILE) {
+    const tokenFile = path.resolve(env.CANVAS_API_TOKEN_FILE);
     try {
-      return { token: fs.readFileSync(env.CANVAS_API_TOKEN_FILE, 'utf8').trim(), tokenSource: 'file' };
+      return { token: fs.readFileSync(tokenFile, 'utf8').trim(), tokenSource: 'file', tokenFile };
     } catch (e) {
       return { token: '', tokenSource: 'file', tokenError: `Couldn't read CANVAS_API_TOKEN_FILE (${env.CANVAS_API_TOKEN_FILE}): ${e.code || e.message}` };
     }
@@ -84,9 +93,17 @@ function readTimeZone(env) {
   }
 }
 
+/**
+ * The folder to save into. `~` is the home folder, as people expect from a terminal. A relative folder goes next to the
+ * usual one, because AI apps start this server from a folder nobody chose.
+ */
+function downloadFolder(wanted, usual) {
+  const full = String(wanted || usual || '').trim().replace(/^~(?=$|[\\/])/, () => os.homedir());
+  return full && path.resolve(usual ? path.dirname(usual) : '.', full);
+}
+
 export function readConfig(env = process.env, { defaultDownloadDir, readStore } = {}) {
   const base = normalizeBase(env.CANVAS_BASE_URL);
-  const downloads = env.CANVAS_DOWNLOAD_DIR || defaultDownloadDir;
   const upgraded = /^http:\/\//i.test(String(env.CANVAS_BASE_URL || '').trim()) && base.startsWith('https://');
   return {
     ...resolveToken(env, { readStore }),
@@ -98,7 +115,7 @@ export function readConfig(env = process.env, { defaultDownloadDir, readStore } 
     disabled: list(env.CANVAS_DISABLE_TOOLS) || new Set(),
     cacheTtl: (Number.isFinite(parseFloat(env.CANVAS_CACHE_TTL)) ? Math.max(0, parseFloat(env.CANVAS_CACHE_TTL)) : 60) * 1000, // "60s" means 60
     ...readTimeZone(env),
-    downloadDir: downloads ? path.resolve(downloads) : downloads,
+    downloadDir: downloadFolder(env.CANVAS_DOWNLOAD_DIR, defaultDownloadDir),
     maxChars: Math.max(5000, Number(env.CANVAS_MAX_RESPONSE_CHARS) || 100000),
     ipFamily: ipFamilyFrom(env),
   };

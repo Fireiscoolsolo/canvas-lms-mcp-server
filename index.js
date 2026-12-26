@@ -367,6 +367,8 @@ async function main() {
   });
 }
 
+// When the app that started this closes, writing to it fails. Without these, reporting that failure fails too, forever.
+for (const pipe of [process.stdout, process.stderr]) pipe.on('error', () => {});
 process.on('uncaughtException', (e) => log(`uncaught: ${e.stack || e.message}`));
 process.on('unhandledRejection', (e) => log(`unhandled rejection: ${e?.stack || e}`));
 

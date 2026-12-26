@@ -2,6 +2,32 @@
 import { z } from 'zod';
 import { PROFILES, profileIncludes, profileChoices } from '../profiles.js';
 
+// What students say, and the words the tools use for it.
+const SAME = { turn: ['submit'], hand: ['submit'], homework: ['assignment'], work: ['assignment', 'submission'], late: ['missing', 'overdue'], email: ['message'], mail: ['message'], message: ['conversation'], teacher: ['message', 'instructor'], project: ['group'], pdf: ['file'], score: ['grade'], mark: ['grade'], test: ['quiz'], exam: ['quiz'], class: ['course'] };
+const SMALL_WORDS = new Set(['a', 'an', 'the', 'to', 'in', 'on', 'of', 'for', 'my', 'me', 'i', 'and', 'or', 'is', 'do', 'how', 'what', 'with', 'from', 'all', 'it']);
+const wordsOf = (s) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** The tools that match most of the words in `q`, in any order, best first. A word in a tool's name counts for more. */
+function rankTools(tools, q) {
+  if (!q) return tools;
+  const wanted = wordsOf(q).filter((w) => !SMALL_WORDS.has(w)).map((w) => { const stem = w.length > 3 ? w.replace(/s$/, '') : w; return { stem, same: SAME[stem] || [] }; });
+  const scored = tools.map((t) => {
+    const name = wordsOf(t.name.replace(/_/g, ' '));
+    const about = wordsOf(t.description);
+    const has = (words, stem) => words.some((w) => w.startsWith(stem));
+    let hits = 0;
+    let points = t.name === q ? 100 : t.name.includes(q) ? 20 : 0;
+    for (const { stem, same } of wanted) {
+      const worth = has(name, stem) ? 5 : same.some((s) => has(name, s)) ? 4 : has(about, stem) ? 2 : same.some((s) => has(about, s)) ? 1 : 0;
+      if (worth) hits++;
+      points += worth;
+    }
+    return { t, hits: points >= 20 ? Math.max(hits, wanted.length) : hits, points };
+  });
+  const most = Math.max(0, ...scored.map((s) => s.hits));
+  return most ? scored.filter((s) => s.hits === most).sort((x, y) => y.points - x.points).map((s) => s.t) : [];
+}
+
 export default function register(ctx) {
   const { tool, canvas, ok, fail, TOKEN, BASE, API, ALLOW_WRITES, PROFILE, TZ, CACHE_TTL, DOWNLOAD_DIR, SERVER_NAME, SERVER_VERSION, registry, leftOut, catalog, skipped, unknownNames, tokenWatch, localize, cfg, state, elicitation, changeLog } = ctx;
 
@@ -60,11 +86,11 @@ export default function register(ctx) {
     description: 'Search the tools this server exposes by keyword. Useful because the tool surface is large.',
     schema: { query: z.string().optional(), group: z.string().optional() },
     handler: async (a) => {
-      const q = (a.query || '').toLowerCase();
-      const matches = (t) => (!a.group || t.group === a.group) && (!q || t.name.includes(q) || t.description.toLowerCase().includes(q));
-      const rows = registry.filter(matches);
+      const q = (a.query || '').trim().toLowerCase();
+      const inGroup = (t) => !a.group || t.group === a.group;
+      const rows = rankTools(registry.filter(inGroup), q);
       // Only a real search lists what is switched off: a list of everything would be mostly tools that aren't there.
-      const off = q || a.group ? leftOut.filter(matches) : [];
+      const off = q || a.group ? rankTools(leftOut.filter(inGroup), q) : [];
       return ok({
         total_registered: registry.length, matches: rows.length,
         profile: { id: PROFILE, number: cfg.profileNumber, title: cfg.profileTitle },
