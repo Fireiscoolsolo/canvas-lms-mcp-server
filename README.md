@@ -59,7 +59,7 @@
 - **Phone alerts**: new grades, announcements, work due soon, new assignments, teacher comments, messages and more, by ntfy, Discord, Telegram, Slack, Teams or Pushover, instantly or as a daily digest
 - **Status page**: see from any browser whether your server is online, who is signed in, and sign apps out
 - **Secure remote access**: password-gated OAuth 2.1 with lockout, a login history and optional two-factor codes, over an ngrok or Cloudflare tunnel
-- **Multi-computer failover**: run it on two or more computers, and if one sleeps, another takes over in about a minute
+- **Multi-computer failover**: run it on two or more computers, and if one sleeps, another takes over: in about a minute on Cloudflare, in about 5 on ngrok's free plan
 
 ## How it works
 
@@ -246,7 +246,7 @@ All settings are environment variables in `.env`. See [`.env.example`](.env.exam
 | `CANVAS_MCP_TOTP_SECRET` | | — | Turns on two-factor codes; set it up with `canvas-lms-mcp-remote totp-setup` |
 | `CANVAS_MCP_TUNNEL` | | `ngrok` | `ngrok`, `cloudflared`, or `none` if you route the address yourself |
 | `CANVAS_MCP_CLOUDFLARED_TOKEN` | | — | Tunnel token from the Cloudflare dashboard |
-| `CANVAS_MCP_FAILOVER_SECONDS` | | `50` | How long the serving computer can be silent before another takes over |
+| `CANVAS_MCP_FAILOVER_SECONDS` | | `50`, or `330` on ngrok | How long the serving computer can be silent before another takes over. Every check counts towards ngrok's free limit of 20,000 requests a month, so go lower only on a paid plan or Cloudflare |
 | `CANVAS_ALLOW_WRITES` | | `true` | `false` (or `0`, `no`, `off`) = nothing in Canvas can change. A value it can't read stops the server |
 | `CANVAS_PROFILE` | | `full` | Which tools to turn on, by name or number: see [Tool profiles](#tool-profiles). A value it can't read stops the server |
 | `CANVAS_TOOLS` / `CANVAS_DISABLE_TOOLS` | | all / — | Only these tool groups or tools, or leave these out |
@@ -340,9 +340,9 @@ Add any of these to `CANVAS_ALERTS` to turn them on too: `assignments` (new assi
 
 | Setting | Default | What it does |
 |---|---|---|
-| `CANVAS_ALERTS_DIGEST` | — | One summary a day at this time, e.g. `07:30`: what's due today and tomorrow, new grades, missing work and unread messages |
+| `CANVAS_ALERTS_DIGEST` | — | One summary a day at this time, e.g. `07:30`: what's due today and tomorrow, new grades, missing work, unread messages and, in digest mode, whatever else is new |
 | `CANVAS_ALERTS_MODE` | `both` with a digest | `digest` sends only urgent alerts (due soon, token, security) in between digests; `instant` turns the digest off |
-| `CANVAS_ALERTS_QUIET` | — | e.g. `22:00-07:00`: non-urgent alerts wait until the morning and arrive as one summary |
+| `CANVAS_ALERTS_QUIET` | — | e.g. `22:00-07:00`: alerts that can wait arrive in the morning as one summary. Due soon, token and security alerts still come through |
 | `CANVAS_ALERTS_COURSES` / `_SKIP_COURSES` | all | Only (or never) these courses, by ID or part of the name |
 | `CANVAS_ALERTS_DUE_HOURS` | `24` | How far ahead "due soon" alerts look |
 | `CANVAS_ALERTS_INTERVAL_MINUTES` | `15` | How often to check (at least 5) |

@@ -5,6 +5,7 @@
 // runs index.js, so a group of computers never sends the same alert twice.
 import fs from 'node:fs';
 import path from 'node:path';
+import { readConfig } from './core/config.js';
 
 // Where the "already told you about this" state lives in your Canvas custom-data store, so every computer shares it.
 const NAMESPACE = 'io.github.fireiscoolsolo.canvas-mcp';
@@ -52,13 +53,13 @@ export function alertSettings(env = process.env) {
     quiet: qs && qe ? { start: qs, end: qe } : null,
     courses: list(env.CANVAS_ALERTS_COURSES).map((s) => s.toLowerCase()),
     skipCourses: list(env.CANVAS_ALERTS_SKIP_COURSES).map((s) => s.toLowerCase()),
-    tz: env.CANVAS_TIMEZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    tz: readConfig(env, { readStore: () => '' }).tz,
   };
 }
 
 const plain = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const when = (d) => d.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const when = (d, tz) => d.toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 /** The local date ("2026-11-02") and minutes after midnight in the user's time zone. */
 export function localClock(now, tz) {
@@ -83,17 +84,19 @@ export function courseAllowed(id, name, settings) {
 
 /**
  * Decide which alerts to send. Pure: takes what Canvas returned plus the saved state and returns the alerts and
- * the next state. The very first run only records a starting point, so nothing old is announced.
+ * the next state. The very first run only records a starting point, so nothing old is announced. `failed` names what
+ * Canvas didn't answer: news since the last check then waits, and last_check stays, so nothing is skipped for good.
  */
-export function collectAlerts({ stream = [], planner = [], upcoming = [], conversations = [], grades = [], tokens = [], me = null, courseNames = {}, state = {}, now = new Date(), settings, baseUrl = '' }) {
+export function collectAlerts({ stream = [], planner = [], upcoming = [], conversations = [], grades = [], tokens = [], me = null, courseNames = {}, state = {}, now = new Date(), settings, baseUrl = '', failed = new Set() }) {
   const alerts = [];
-  const next = { ...state, last_check: now.toISOString(), due_alerted: { ...(state.due_alerted || {}) }, token_alerted_on: state.token_alerted_on || null };
+  const unread = failed.has('stream') || failed.has('conversations');
+  const next = { ...state, last_check: unread ? state.last_check : now.toISOString(), due_alerted: { ...(state.due_alerted || {}) }, token_alerted_on: state.token_alerted_on || null };
   const since = state.last_check ? new Date(state.last_check) : null;
   const course = (id) => courseNames[String(id)] || 'one of your courses';
   const allowed = (id, name) => courseAllowed(id, name || courseNames[String(id)], settings);
   const absolute = (url) => (!url ? undefined : /^https?:\/\//.test(url) ? url : `${baseUrl}${url}`);
 
-  if (since) {
+  if (since && !unread) {
     const gradeAlerts = [];
     for (const s of stream) {
       const at = new Date(s.updated_at || s.created_at);
@@ -135,7 +138,7 @@ export function collectAlerts({ stream = [], planner = [], upcoming = [], conver
     }
   }
 
-  if (settings.types.has('assignments')) {
+  if (settings.types.has('assignments') && !failed.has('upcoming')) {
     const kinds = { assignment: 'assignment', quiz: 'quiz', discussion_topic: 'discussion' };
     const known = new Set(state.known_items || []);
     const seeded = Array.isArray(state.known_items);
@@ -145,7 +148,7 @@ export function collectAlerts({ stream = [], planner = [], upcoming = [], conver
         if (known.has(key) || !allowed(i.course_id, i.context_name)) continue;
         const due = i.plannable?.due_at || i.plannable_date;
         const pts = i.plannable?.points_possible;
-        alerts.push({ type: 'assignments', title: `New ${kinds[i.plannable_type]} in ${i.context_name || course(i.course_id)}`, message: `${i.plannable?.title || 'Untitled'}${due ? `, due ${when(new Date(due))}` : ''}${pts ? ` (${pts} points)` : ''}`, url: absolute(i.html_url) });
+        alerts.push({ type: 'assignments', title: `New ${kinds[i.plannable_type]} in ${i.context_name || course(i.course_id)}`, message: `${i.plannable?.title || 'Untitled'}${due ? `, due ${when(new Date(due), settings.tz)}` : ''}${pts ? ` (${pts} points)` : ''}`, url: absolute(i.html_url) });
       }
     }
     next.known_items = [...new Set([...current.map((c) => c.key), ...known])].slice(0, 3000);
@@ -184,8 +187,9 @@ export function collectAlerts({ stream = [], planner = [], upcoming = [], conver
       alerts.push({
         type: 'due',
         title: `Due in ${hours} hour${hours === 1 ? '' : 's'}: ${i.plannable?.title || 'an assignment'}`,
-        message: `${i.context_name || course(i.course_id)}, due ${when(d)}. Not submitted yet.`,
+        message: `${i.context_name || course(i.course_id)}, due ${when(d, settings.tz)}. Not submitted yet.`,
         url: absolute(i.html_url),
+        due_key: key,
       });
     }
     for (const [key, due] of Object.entries(next.due_alerted)) if (new Date(due).getTime() < now.getTime() - 7 * DAY) delete next.due_alerted[key];
@@ -204,7 +208,7 @@ export function collectAlerts({ stream = [], planner = [], upcoming = [], conver
       alerts.push({
         type: 'token',
         title: 'Your Canvas token expires soon',
-        message: `A Canvas access token expires in ${days} day${days === 1 ? '' : 's'} (${when(expiring.at)}). If it's the one this server uses, make a new one in Canvas (Account → Settings → New Access Token) and put it in your .env, or use Auto update in the setup app.`,
+        message: `A Canvas access token expires in ${days} day${days === 1 ? '' : 's'} (${when(expiring.at, settings.tz)}). If it's the one this server uses, make a new one in Canvas (Account → Settings → New Access Token) and put it in your .env, or use Auto update in the setup app.`,
         url: `${baseUrl}/profile/settings`,
       });
     }
@@ -213,22 +217,28 @@ export function collectAlerts({ stream = [], planner = [], upcoming = [], conver
 }
 
 /**
- * Apply digest mode and quiet hours. In digest mode only urgent alerts go out right away (the rest wait for the
- * digest). During quiet hours non-urgent alerts are held, then sent together (as one summary if there are many).
+ * Apply digest mode and quiet hours. Urgent alerts always go out right away. In digest mode the rest wait for the
+ * digest (for_digest). During quiet hours they are held (queued), then sent together, as one summary if there are many.
  */
 export function planDelivery({ alerts, state = {}, settings, now = new Date() }) {
   const next = { ...state };
-  const list = settings.mode === 'digest' ? alerts.filter((a) => URGENT.has(a.type)) : alerts;
-  if (inQuietHours(now, settings)) {
-    next.queued = [...(state.queued || []), ...list.filter((a) => a.type !== 'security')].slice(-50);
-    return { send: list.filter((a) => a.type === 'security'), state: next };
-  }
-  const held = state.queued || [];
+  const pool = [...(state.queued || []), ...alerts];
+  const urgent = pool.filter((a) => URGENT.has(a.type));
+  const rest = pool.filter((a) => !URGENT.has(a.type));
   next.queued = [];
+  if (settings.mode === 'digest') {
+    next.for_digest = [...(state.for_digest || []), ...rest].slice(-50);
+    return { send: urgent, state: next };
+  }
+  if (inQuietHours(now, settings)) {
+    next.queued = rest.slice(-50);
+    return { send: urgent, state: next };
+  }
+  const held = (state.queued || []).filter((a) => !URGENT.has(a.type));
   const summary = held.length > 3
     ? [{ type: 'digest', title: `While you were away: ${held.length} alerts`, message: clip(held.map((a) => `• ${a.title}`).join('\n'), 900) }]
     : held;
-  return { send: [...summary, ...list], state: next };
+  return { send: [...summary, ...urgent, ...rest.slice(held.length)], state: next };
 }
 
 export function digestDue(now, settings, state = {}) {
@@ -237,22 +247,24 @@ export function digestDue(now, settings, state = {}) {
   return minutes >= minutesOf(settings.digest) && state.digest_sent_on !== date;
 }
 
-/** One message with the day ahead: what's due today and tomorrow, new grades, missing work and unread messages. */
-export function buildDigest({ planner = [], stream = [], missingCount = 0, unreadCount = null, courseNames = {}, now = new Date(), settings, baseUrl = '' }) {
+/** One message with the day ahead: due today and tomorrow, new grades, missing work, unread messages and `also`, the alerts that waited for it. */
+export function buildDigest({ planner = [], stream = [], missingCount = 0, unreadCount = null, also = [], courseNames = {}, now = new Date(), settings, baseUrl = '' }) {
   const { date } = localClock(now, settings.tz);
   const tomorrow = localClock(new Date(now.getTime() + DAY), settings.tz).date;
   const dayOf = (d) => localClock(new Date(d), settings.tz).date;
-  const due = planner.filter((i) => (i.plannable?.due_at || i.plannable_date) && !i.submissions?.submitted && courseAllowed(i.course_id, i.context_name, settings));
+  const due = planner.filter((i) => (i.plannable?.due_at || i.plannable_date) && !i.submissions?.submitted && !i.submissions?.excused && !i.submissions?.graded && !i.planner_override?.marked_complete && courseAllowed(i.course_id, i.context_name, settings));
   const line = (i) => `${i.plannable?.title || 'Untitled'} (${i.context_name || courseNames[String(i.course_id)] || 'course'}, ${new Date(i.plannable?.due_at || i.plannable_date).toLocaleTimeString('en-US', { timeZone: settings.tz, hour: 'numeric', minute: '2-digit' })})`;
   const today = due.filter((i) => dayOf(i.plannable?.due_at || i.plannable_date) === date);
   const tmr = due.filter((i) => dayOf(i.plannable?.due_at || i.plannable_date) === tomorrow);
   const grades = stream.filter((s) => s.type === 'Submission' && (s.score != null || s.grade) && now - new Date(s.updated_at || s.created_at) < DAY);
+  const news = also.filter((a) => a.type !== 'grades'); // grades have their own line
   const parts = [
     today.length ? `Due today: ${today.map(line).join('; ')}` : 'Nothing due today.',
     tmr.length ? `Due tomorrow: ${tmr.map(line).join('; ')}` : null,
     grades.length ? `New grades: ${grades.map((g) => `${g.assignment?.name || g.title} ${g.score ?? g.grade}${g.assignment?.points_possible ? `/${g.assignment.points_possible}` : ''}`).join('; ')}` : null,
     missingCount ? `Missing work: ${missingCount}` : null,
     unreadCount ? `Unread messages: ${unreadCount}` : null,
+    news.length ? `Also new:\n${news.map((a) => `• ${a.title}: ${clip(a.message || '', 120)}`).join('\n')}` : null,
   ].filter(Boolean);
   return { type: 'digest', title: today.length ? `Your Canvas day: ${today.length} due today` : 'Your Canvas day', message: clip(parts.join('\n'), 900), url: `${baseUrl}/` };
 }
@@ -333,18 +345,20 @@ function stateStore(canvas, file) {
 export async function gatherAlertData(canvas, settings, now, { digest = false } = {}) {
   const want = (t) => settings.types.has(t);
   const iso = (ms) => new Date(ms).toISOString();
+  const failed = new Set(); // what Canvas didn't answer: not the same as nothing new
+  const missed = (what, instead) => () => { failed.add(what); return instead; };
   const stream = want('grades') || want('announcements') || want('comments') || digest
-    ? await canvas.paginate('/users/self/activity_stream', { only_active_courses: true }, { max: 100, ttl: 0 }).catch(() => [])
+    ? await canvas.paginate('/users/self/activity_stream', { only_active_courses: true }, { max: 100, ttl: 0 }).catch(missed('stream', []))
     : [];
   const planner = want('due') || digest
-    ? await canvas.paginate('/planner/items', { start_date: iso(now.getTime()), end_date: iso(now.getTime() + Math.max(settings.dueHours, digest ? 48 : 0) * 3600000), filter: 'incomplete_items' }, { max: 100, ttl: 0 }).catch(() => [])
+    ? await canvas.paginate('/planner/items', { start_date: iso(now.getTime()), end_date: iso(now.getTime() + Math.max(settings.dueHours, digest ? 48 : 0) * 3600000), filter: 'incomplete_items' }, { max: 100, ttl: 0 }).catch(missed('planner', []))
     : [];
   const upcoming = want('assignments')
-    ? await canvas.paginate('/planner/items', { start_date: iso(now.getTime() - DAY), end_date: iso(now.getTime() + NEW_ITEM_DAYS * DAY) }, { max: 300, ttl: 0 }).catch(() => [])
+    ? await canvas.paginate('/planner/items', { start_date: iso(now.getTime() - DAY), end_date: iso(now.getTime() + NEW_ITEM_DAYS * DAY) }, { max: 300, ttl: 0 }).catch(missed('upcoming', []))
     : [];
   const me = want('token') || want('comments') || want('inbox') ? await canvas.get('/users/self', null, { ttl: 3600000 }).catch(() => null) : null;
   const tokens = want('token') && me ? await canvas.paginate(`/users/${me.id}/user_generated_tokens`, {}, { max: 100, ttl: 0 }).catch(() => []) : [];
-  const conversations = want('inbox') ? await canvas.paginate('/conversations', { scope: 'unread' }, { max: 30, ttl: 0 }).catch(() => []) : [];
+  const conversations = want('inbox') ? await canvas.paginate('/conversations', { scope: 'unread' }, { max: 30, ttl: 0 }).catch(missed('conversations', [])) : [];
   const courses = await canvas.paginate('/courses', { enrollment_state: 'active', include: want('grade_drop') ? ['total_scores'] : undefined }, { max: 60, ttl: want('grade_drop') ? 0 : 600000 }).catch(() => []);
   const grades = want('grade_drop') ? courses.map((c) => {
     const e = (c.enrollments || []).find((x) => x.type === 'student') || {};
@@ -354,8 +368,12 @@ export async function gatherAlertData(canvas, settings, now, { digest = false } 
     missingCount: (await canvas.paginate('/users/self/missing_submissions', { filter: ['submittable'] }, { max: 100, ttl: 0 }).catch(() => [])).length,
     unreadCount: Number((await canvas.get('/conversations/unread_count', null, { ttl: 0 }).catch(() => null))?.unread_count) || 0,
   } : {};
-  return { stream, planner, upcoming, conversations, grades, tokens, me: me?.id ?? null, courseNames: Object.fromEntries(courses.map((c) => [String(c.id), c.name])), ...extra };
+  return { stream, planner, upcoming, conversations, grades, tokens, me: me?.id ?? null, courseNames: Object.fromEntries(courses.map((c) => [String(c.id), c.name])), failed, ...extra };
 }
+
+/** Sent instead of a digest that would be wrong. */
+const NO_DIGEST = { type: 'digest', title: 'No Canvas summary this time', message: "Your Canvas couldn't be read for the last hour, so this summary would be wrong. Check Canvas yourself for what's due today." };
+const DIGEST_PATIENCE_MIN = 60;
 
 /** Start checking every few minutes. Returns null when no alert channel is set up. */
 export function startAlerts({ canvas, log, baseUrl, env = process.env, stateFile = path.resolve('alerts-state.json'), fetchImpl = fetch }) {
@@ -365,10 +383,11 @@ export function startAlerts({ canvas, log, baseUrl, env = process.env, stateFile
     return null;
   }
   const store = stateStore(canvas, stateFile);
+  let unsent = []; // alerts no channel took, tried again at the next check
   const send = async (list) => {
     let sent = 0;
     for (const a of list) {
-      try { await deliver(a, settings, fetchImpl); sent++; } catch (e) { log(e.message); }
+      try { await deliver(a, settings, fetchImpl); sent++; } catch (e) { log(`${e.message}; trying again at the next check`); unsent.push(a); }
     }
     return sent;
   };
@@ -382,14 +401,23 @@ export function startAlerts({ canvas, log, baseUrl, env = process.env, stateFile
       const withDigest = digestDue(now, settings, state);
       const data = await gatherAlertData(canvas, settings, now, { digest: withDigest });
       const collected = collectAlerts({ ...data, state, now, settings, baseUrl });
-      const planned = planDelivery({ alerts: collected.alerts, state: collected.state, settings, now });
+      const again = unsent;
+      unsent = [];
+      const planned = planDelivery({ alerts: [...again, ...collected.alerts], state: collected.state, settings, now });
       const next = planned.state;
       const out = [...planned.send];
-      if (withDigest) {
-        out.push(buildDigest({ ...data, now, settings, baseUrl }));
-        next.digest_sent_on = localClock(now, settings.tz).date;
+      const clock = localClock(now, settings.tz);
+      const unreadable = data.failed.has('planner');
+      if (withDigest && (!unreadable || clock.minutes >= minutesOf(settings.digest) + DIGEST_PATIENCE_MIN)) {
+        out.push(unreadable ? NO_DIGEST : buildDigest({ ...data, also: next.for_digest, now, settings, baseUrl }));
+        next.digest_sent_on = clock.date;
+        if (!unreadable) next.for_digest = [];
       }
       const sent = await send(out);
+      // Saved with the rest, so a restart doesn't lose them. A deadline is worded again next time instead, with the time left then.
+      for (const a of unsent) if (a.due_key) delete next.due_alerted[a.due_key];
+      next.queued = [...(next.queued || []), ...unsent.filter((a) => !a.due_key)].slice(-50);
+      unsent = [];
       await store.save(next);
       if (sent) log(`sent ${sent} phone alert${sent === 1 ? '' : 's'}`);
     } catch (e) {
@@ -398,12 +426,12 @@ export function startAlerts({ canvas, log, baseUrl, env = process.env, stateFile
       running = false;
     }
   };
-  setTimeout(tick, 30000);
+  const first = setTimeout(tick, 30000);
   const timer = setInterval(tick, settings.intervalMinutes * 60000);
   log(`phone alerts on: ${[...settings.types].join(', ')} every ${settings.intervalMinutes} min via ${channelsOf(settings).join(', ')}${settings.digest ? `, digest at ${settings.digest}` : ''}${settings.quiet ? `, quiet ${settings.quiet.start}-${settings.quiet.end}` : ''}`);
   return {
     tick,
-    stop: () => clearInterval(timer),
+    stop: () => { clearTimeout(first); clearInterval(timer); },
     settings,
     /** Send an alert straight away (sign-ins and lockouts), if that alert type is turned on. */
     notify: (alert) => (settings.types.has(alert.type) ? send([alert]) : Promise.resolve(0)),

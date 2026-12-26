@@ -275,12 +275,12 @@ ngrok config add-authtoken &lt;your-ngrok-token&gt;</pre>
     </div></div>
     <div class="step"><div>
       <h3>Configure <code>.env</code></h3>
-      <p>Copy <code>.env.example</code> to <code>.env</code> and fill in your values.</p>
+      <p>Copy <code>.env.example</code> to <code>.env</code> and fill in your values. Then run <code>canvas-lms-mcp-remote rotate-password</code>, which makes a strong password for you. The server won't start with the example ones.</p>
 <pre><button class="copy">Copy</button>CANVAS_API_TOKEN=your_canvas_token
 CANVAS_BASE_URL=https://yourschool.instructure.com
 CANVAS_MCP_PUBLIC_URL=https://your-domain.ngrok-free.dev
-CANVAS_MCP_PASSWORD=a_long_random_password
-CANVAS_MCP_CLUSTER_SECRET=another_long_random_secret</pre>
+CANVAS_MCP_PASSWORD=choose_a_long_random_password
+CANVAS_MCP_CLUSTER_SECRET=generate_a_long_random_secret</pre>
     </div></div>
     <div class="step"><div>
       <h3>Start it</h3>
@@ -312,7 +312,7 @@ canvas-lms-mcp-remote install-service</pre>
 <section id="multi"><div class="wrap">
   <div class="eyebrow">Multiple computers</div>
   <h2>Run it on every computer you own</h2>
-  <p class="sub">Install it on your desktop and your laptop, or more. One computer serves, the others stand by, and if the active one sleeps or shuts down, another takes over in about a minute. Nobody gets logged out.</p>
+  <p class="sub">Install it on your desktop and your laptop, or more. One computer serves, the others stand by, and if the active one sleeps or shuts down, another takes over in a few minutes. Nobody gets logged out.</p>
 
   <div class="cluster">
     <div class="host"><span class="st on">ACTIVE</span><b>Computer A</b><small>server + ngrok tunnel</small></div>
@@ -343,7 +343,7 @@ ngrok config add-authtoken &lt;same authtoken as computer A&gt;</pre>
     </div></div>
     <div class="step"><div>
       <h3>Test failover</h3>
-      <p>Fully stop the active computer. Within about a minute, the other one logs <code>active instance appears to be gone — taking over</code>, and your assistant keeps working.</p>
+      <p>Fully stop the active computer. Within about 1.5 minutes on Cloudflare, or 6 on ngrok, the other one logs <code>active instance appears to be gone — taking over</code>, and your assistant keeps working.</p>
     </div></div>
   </div>
 

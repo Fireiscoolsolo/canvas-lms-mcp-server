@@ -44,7 +44,8 @@
  *   CANVAS_MCP_NGROK_PATH        where ngrok is, if the server can't find it (winget on Windows, Homebrew or PATH elsewhere)
  *   CANVAS_MCP_CLOUDFLARED_TOKEN the tunnel token from the Cloudflare dashboard (CANVAS_MCP_TUNNEL=cloudflared)
  *   CANVAS_MCP_CLOUDFLARED_PATH  where cloudflared is, if not on PATH
- *   CANVAS_MCP_FAILOVER_SECONDS  how long the active computer can be silent before a standby takes over. Default 50
+ *   CANVAS_MCP_FAILOVER_SECONDS  how long the active computer can be silent before a standby takes over. Default 50, or 330 on ngrok,
+ *                                whose free plan has a monthly limit on requests
  * Flags: --log-file <file> writes the log there itself and rotates it at 5 MB (keeps 3 old files).
  */
 
@@ -58,7 +59,7 @@ import { createRotatingLog } from './log-file.js';
 import { redact } from './core/text.js';
 import { ipFamilyFrom } from './core/config.js';
 import { applyNetworkSettings } from './core/network.js';
-import { startupProblems, findTunnelProgram } from './startup-check.js';
+import { startupProblems, findTunnelProgram, failoverTiming } from './startup-check.js';
 import { saveStoreCopy } from './oauth-provider.js';
 
 dotenv.config({ quiet: true });
@@ -83,10 +84,10 @@ const METRICS_PORT = Number(process.env.CANVAS_MCP_CLOUDFLARED_METRICS_PORT || P
 const OAUTH_STORE_PATH = process.env.CANVAS_MCP_OAUTH_STORE_PATH || path.join(DIR, 'oauth-store.json');
 
 const STEP_DOWN_EXIT_CODE = 42;
+const PORT_PROBLEM_EXIT_CODE = 43;
 const FAILURE_THRESHOLD = 2;
-const FAILOVER_MS = Math.max(10, Number(process.env.CANVAS_MCP_FAILOVER_SECONDS) || 50) * 1000;
-const POLL_INTERVAL_MS = Math.max(5000, Math.round(FAILOVER_MS / FAILURE_THRESHOLD));
-const SYNC_EVERY_MS = 100000; // re-pull oauth-store.json about every 100s while standby
+const { watchSelf: WATCH_SELF, pollMs: POLL_INTERVAL_MS, retryMs: RETRY_MS } = failoverTiming(process.env, TUNNEL);
+const SYNC_EVERY_MS = 100000; // for an active computer too old to say when its sign-ins changed
 const TUNNEL_BIND_TIMEOUT_MS = TUNNEL === 'cloudflared' ? 30000 : 12000;
 const FLAG_CHECK_MS = 3000;
 const FLAGS = { stop: path.join(DIR, 'stop.flag'), takeover: path.join(DIR, 'takeover.flag') };
@@ -213,8 +214,9 @@ function startServer() {
       stopTunnel();
       enterStandby();
     } else if (state === 'active') {
-      log('unexpected exit while active — restarting in 3s');
-      setTimeout(() => { if (state === 'active') startServer(); }, 3000);
+      const wait = code === PORT_PROBLEM_EXIT_CODE ? 30000 : 3000;
+      log(`unexpected exit while active — restarting in ${wait / 1000}s`);
+      setTimeout(() => { if (state === 'active') startServer(); }, wait);
     }
   });
 }
@@ -302,7 +304,7 @@ async function becomeActive() {
     return;
   }
   log(`active and serving at ${PUBLIC_URL}${TUNNEL === 'none' ? ' (no tunnel: the address is routed outside this program)' : ` through ${TUNNEL}`}`);
-  watchForAnotherActive(++activeRun);
+  if (WATCH_SELF) watchForAnotherActive(++activeRun);
 }
 
 /**
@@ -337,11 +339,12 @@ async function watchForAnotherActive(run) {
 async function enterStandby() {
   if (state === 'standby') return;
   setState('standby');
-  log(`entering standby, watching for the active instance to go quiet (takes over after about ${Math.round(FAILOVER_MS / 1000)}s of silence)`);
+  log(`entering standby, watching for the active instance to go quiet (takes over after at most ${Math.round((POLL_INTERVAL_MS + RETRY_MS) / 1000)}s of silence)`);
   let failures = 0;
   let lastSync = Date.now();
+  let lastStore = null; // the active computer's mark for its sign-ins when they were last copied
   while (state === 'standby') {
-    await sleep(POLL_INTERVAL_MS);
+    await sleep(failures ? RETRY_MS : POLL_INTERVAL_MS);
     if (state !== 'standby') return;
     const who = await checkActive();
     if (state !== 'standby') return;
@@ -351,9 +354,10 @@ async function enterStandby() {
       // and access tokens expire hourly, so the boot-time-only copy goes
       // stale within about an hour — and taking over with a stale copy
       // would log out every connected device.
-      if (Date.now() - lastSync > SYNC_EVERY_MS) {
+      const mark = who.data?.store;
+      if (mark === undefined ? Date.now() - lastSync > SYNC_EVERY_MS : mark && mark !== lastStore) {
         lastSync = Date.now();
-        await syncHandoffData({ quiet: true });
+        if (await syncHandoffData({ quiet: true })) lastStore = mark;
       }
     } else {
       failures++;
@@ -372,9 +376,10 @@ async function syncHandoffData({ quiet = false } = {}) {
   const handoff = await callInternal('/internal/handoff');
   if (handoff.ok && saveStoreCopy(OAUTH_STORE_PATH, handoff.data)) {
     if (!quiet) log('synced session data from the active instance');
-  } else {
-    log(`could not sync session data (${handoff.error || handoff.status || 'it was not a complete sign-in store, or could not be saved'}) — using local data as-is`);
+    return true;
   }
+  log(`could not sync session data (${handoff.error || handoff.status || 'it was not a complete sign-in store, had nobody signed in, or could not be saved'}) — using local data as-is`);
+  return false;
 }
 
 /** "Make this computer the active one": ask the active one to step down, wait for it to go quiet, then take over. */

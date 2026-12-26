@@ -94,13 +94,36 @@ const LOGIN_PAGE_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-function readStore(storePath) {
-  try {
-    const data = JSON.parse(fs.readFileSync(storePath, 'utf8'));
-    return { clients: data.clients || {}, refreshTokens: data.refreshTokens || {}, accessTokens: data.accessTokens || {}, usedRefreshTokens: data.usedRefreshTokens || {} };
-  } catch {
-    return { clients: {}, refreshTokens: {}, accessTokens: {}, usedRefreshTokens: {} };
+const EMPTY = () => ({ clients: {}, refreshTokens: {}, accessTokens: {}, usedRefreshTokens: {} });
+const lastGood = (file) => `${file}.last-good`;
+
+/** The store and a second copy of it, so a file cut off by a full disk or a sync program can be put back. */
+function writeStore(file, data) {
+  const text = JSON.stringify(data, null, 2);
+  writePrivate(file, text);
+  try { writePrivate(lastGood(file), text); } catch { /* the store itself is saved */ }
+}
+
+/** A store file's sign-ins, null when there is no file, or undefined when what's in it can't be used. */
+function parseStore(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return null;
+    throw e; // locked or not allowed: nothing is wrong with the sign-ins, so never carry on as if there were none
   }
+  try { const data = JSON.parse(text); return isStoreShape(data) ? { ...EMPTY(), ...data } : undefined; } catch { return undefined; }
+}
+
+/** The saved sign-ins, or null when there are none yet. A damaged file is kept aside, and the last good copy used. */
+export function loadStore(file, log = () => {}) {
+  const store = parseStore(file);
+  if (store !== undefined) return store;
+  const aside = `${file}.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  const good = parseStore(lastGood(file)) || null;
+  fs.renameSync(file, aside);
+  if (good) writePrivate(file, JSON.stringify(good, null, 2));
+  log(`[oauth] the sign-in file was damaged. It was kept as ${aside}, and ${good ? 'the last good copy is used' : 'there was no good copy, so every app has to sign in again'}`);
+  return good;
 }
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -115,11 +138,17 @@ export function isStoreShape(d) {
 
 /**
  * Save a copy of the sign-ins that came from the computer that is serving. Saved whole or not at all, and only if it
- * looks right, so a bad answer or a crash part way can never sign every app out. Returns whether it was saved.
+ * looks right, so a bad answer or a crash part way can never sign every app out. A copy with nobody signed in doesn't
+ * replace one that has sign-ins either, unless they were signed out on purpose. Returns whether it was saved.
  */
 export function saveStoreCopy(file, data) {
   if (!isStoreShape(data)) return false;
-  try { writePrivate(file, JSON.stringify(data, null, 2)); return true; } catch { return false; }
+  const holds = (d) => Object.keys(d?.refreshTokens || {}).length > 0;
+  try {
+    if (!holds(data) && !data.signed_out_at && holds(loadStore(file))) return false;
+    writeStore(file, data);
+    return true;
+  } catch { return false; }
 }
 
 function randomToken() {
@@ -181,11 +210,12 @@ ${totp ? '<label for="code">Code from your authenticator app</label><input id="c
  *   resourceUrl  this server's /mcp address. When set, a sign-in or token for another server's address is refused, and
  *                a sign-in that names none is recorded as being for this one.
  */
-export function createOAuthProvider({ password, storePath, historyPath = null, totpSecret = '', resourceUrl = '', onLogin = () => {}, now = () => Date.now() }) {
+export function createOAuthProvider({ password, storePath, historyPath = null, totpSecret = '', resourceUrl = '', onLogin = () => {}, now = () => Date.now(), log = (l) => console.error(l) }) {
   const authCodes = new Map();
   const failures = new Map(); // ip -> { times: [ms], lockedUntil: ms }
 
-  const persist = (store) => writePrivate(storePath, JSON.stringify(store, null, 2));
+  const persist = (store) => writeStore(storePath, store);
+  const readStore = () => loadStore(storePath, log) || EMPTY();
 
   /** Drop codes that expired and addresses with no recent wrong tries, so a flood of attempts can't fill memory. */
   function sweep() {
@@ -197,7 +227,7 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
    * One sign-in's tokens. `family` ties every refresh of that sign-in together, so a stolen refresh token that is used
    * after the real app has moved on can sign the whole sign-in out.
    */
-  function issueTokens(clientId, scopes, resource, family = crypto.randomUUID(), store = readStore(storePath)) {
+  function issueTokens(clientId, scopes, resource, family = crypto.randomUUID(), store = readStore()) {
     const access_token = randomToken();
     const refresh_token = randomToken();
     const expiresAt = Math.floor(now() / 1000) + ACCESS_TOKEN_TTL_SECONDS;
@@ -237,13 +267,13 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
   const provider = {
     clientsStore: {
       getClient(clientId) {
-        return readStore(storePath).clients[clientId];
+        return readStore().clients[clientId];
       },
       registerClient(client) {
         if (!Array.isArray(client.redirect_uris) || !client.redirect_uris.length) {
           throw new InvalidClientMetadataError('An app needs at least one return address (redirect_uris) to sign in.');
         }
-        const store = readStore(storePath);
+        const store = readStore();
         if (Object.keys(store.clients).length >= MAX_CLIENTS) {
           const holding = new Set([...Object.values(store.refreshTokens), ...Object.values(store.accessTokens)].map((t) => t.clientId));
           const spare = Object.values(store.clients).filter((c) => !holding.has(c.client_id)).sort((a, b) => (a.client_id_issued_at || 0) - (b.client_id_issued_at || 0));
@@ -290,7 +320,7 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
     },
 
     async exchangeRefreshToken(client, refreshToken, scopes, resource) {
-      const store = readStore(storePath);
+      const store = readStore();
       const entry = store.refreshTokens[refreshToken];
       if (!entry || entry.clientId !== client.client_id) {
         // A refresh token that was already replaced is being used again: either the app retried, or someone copied it.
@@ -315,7 +345,7 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
     },
 
     async verifyAccessToken(token) {
-      const store = readStore(storePath);
+      const store = readStore();
       const entry = store.accessTokens[token];
       if (!entry) throw new InvalidTokenError('Invalid access token');
       if (!forThisServer(entry.resource, resourceUrl)) throw new InvalidTokenError('That token was not issued for this server.');
@@ -334,7 +364,7 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
     },
 
     async revokeToken(_client, request) {
-      const store = readStore(storePath);
+      const store = readStore();
       delete store.accessTokens[request.token];
       delete store.refreshTokens[request.token];
       persist(store);
@@ -343,7 +373,7 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
 
   /** Apps that have signed in (or tried to), most recently used first. */
   function listSessions() {
-    const store = readStore(storePath);
+    const store = readStore();
     const nowSec = Math.floor(now() / 1000);
     return Object.values(store.clients).map((c) => {
       const access = Object.values(store.accessTokens).filter((t) => t.clientId === c.client_id && t.expiresAt > nowSec).length;
@@ -360,19 +390,19 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
 
   /** Sign one app out: its client record and every token it holds. */
   function revokeClient(clientId) {
-    const store = readStore(storePath);
+    const store = readStore();
     if (!store.clients[clientId]) return false;
     delete store.clients[clientId];
     for (const [k, t] of Object.entries(store.accessTokens)) if (t.clientId === clientId) delete store.accessTokens[k];
     for (const [k, t] of Object.entries(store.refreshTokens)) if (t.clientId === clientId) delete store.refreshTokens[k];
-    persist(store);
+    persist({ ...store, signed_out_at: new Date(now()).toISOString() });
     return true;
   }
 
   /** Sign every app out (used after the password changes). */
   function revokeAll() {
-    const count = Object.keys(readStore(storePath).clients).length;
-    persist({ clients: {}, refreshTokens: {}, accessTokens: {}, usedRefreshTokens: {} });
+    const count = Object.keys(readStore().clients).length;
+    persist({ ...EMPTY(), signed_out_at: new Date(now()).toISOString() });
     return count;
   }
 
@@ -381,7 +411,7 @@ export function createOAuthProvider({ password, storePath, historyPath = null, t
    * apps nobody has used for `unusedDays` (90 by default).
    */
   function prune({ unusedDays = 90, emptyDays = 7 } = {}) {
-    const store = readStore(storePath);
+    const store = readStore();
     const nowSec = Math.floor(now() / 1000);
     let tokens = 0, apps = 0, stamped = 0, forgotten = 0;
     sweep();

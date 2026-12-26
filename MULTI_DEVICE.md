@@ -34,7 +34,7 @@ Add an **HTTP** (Streamable HTTP) MCP server named `canvas` with the URL `https:
 
 ### What you get
 - **Turn on any computer, or all of them, and it just works.** Exactly one is **active**: it runs the server and holds the ngrok tunnel. The others wait in **standby**.
-- **If the active computer sleeps, shuts down or goes offline,** a standby computer notices within about a minute and takes over the tunnel automatically.
+- **If the active computer sleeps, shuts down or goes offline,** a standby computer notices (within about a minute on Cloudflare, about 5 minutes on ngrok's free plan) and takes over the tunnel automatically.
 - **Nobody gets logged out.** Standby computers keep a fresh copy of the login tokens (`oauth-store.json`), so devices stay connected after a takeover.
 - **No cloud sync needed.** The computers coordinate entirely through your public ngrok address, using a shared secret.
 
@@ -83,8 +83,8 @@ Create `.env` in the repo folder with the **same** values as your first computer
 CANVAS_API_TOKEN=token_for_this_computer
 CANVAS_BASE_URL=https://yourschool.instructure.com
 CANVAS_MCP_PUBLIC_URL=https://your-domain.ngrok-free.dev
-CANVAS_MCP_PASSWORD=same_password_as_computer_A
-CANVAS_MCP_CLUSTER_SECRET=same_secret_as_computer_A
+CANVAS_MCP_PASSWORD=paste_your_password_from_the_first_computer
+CANVAS_MCP_CLUSTER_SECRET=paste_your_secret_from_the_first_computer
 ```
 
 > [!IMPORTANT]
@@ -243,11 +243,11 @@ launchctl unload ~/Library/LaunchAgents/io.github.fireiscoolsolo.canvas-mcp-remo
 pkill -f 'supervisor\.js|index\.js|canvas-lms-mcp-remote'; pkill ngrok
 ```
 
-Within about 1 to 1.5 minutes, the other computer's `supervisor.log` should show:
+Within about 1.5 minutes on Cloudflare, or 6 on ngrok, the other computer's `supervisor.log` should show:
 
 ```
-whoami check failed (1/2) …
-whoami check failed (2/2) …
+heartbeat failed (1/2) …
+heartbeat failed (2/2) …
 active instance appears to be gone — taking over
 becoming active
 active and serving at https://…
@@ -279,7 +279,7 @@ Repeat Steps 1–6 on that computer. There's no limit: one computer is active an
 | Situation | What happens |
 |---|---|
 | A computer boots while another is healthy | It copies the login tokens and goes to **standby**. It never takes over from a healthy computer |
-| The active computer sleeps, shuts down or loses internet | Standby computers check every **25 s**. After **2** failed checks, plus a random 0–4 s delay so two standby computers don't both take over, one takes over |
+| The active computer sleeps, shuts down or loses internet | Standby computers check every **25 s** on Cloudflare and every **5 minutes** on ngrok, whose free plan allows 20,000 requests a month (`CANVAS_MCP_FAILOVER_SECONDS` changes this). After a failed check they ask again 25 s later. After **2** failed checks, plus a random 0–4 s delay so two standby computers don't both take over, one takes over |
 | The sleeping computer wakes up | Its ngrok can't reconnect because the domain is taken (`ERR_NGROK_334`), so it **steps back to standby on its own** |
 | Two computers try to become active at once | ngrok lets only one hold the domain. The other detects this and returns to standby |
 | Two computers both serve on Cloudflare Tunnel | Cloudflare runs both connectors, so this can happen after a standby loses internet for a minute. Each serving computer asks the public address who answers it every **25 s**. When another computer answers, the one that took over more recently returns to standby. If each computer's checks only ever reach itself, which can happen when the computers are far apart, neither can tell: `canvas-lms-mcp-remote status` on each computer shows it, and `canvas-lms-mcp-remote restart` on the one that shouldn't serve brings it back in standby |

@@ -49,7 +49,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import { createCanvasServer } from './core/index.js';
-import { createOAuthProvider } from './oauth-provider.js';
+import { createOAuthProvider, loadStore } from './oauth-provider.js';
 import { startAlerts, alertSettings, describeAlerts } from './alerts.js';
 import { createFileShare } from './file-share.js';
 import { createStatusRouter } from './status-page.js';
@@ -73,6 +73,7 @@ const TOTP_SECRET = process.env.CANVAS_MCP_TOTP_SECRET || '';
 const TRUST_PROXY = process.env.CANVAS_MCP_TRUST_PROXY || 'loopback';
 const STDIO = process.argv.includes('--stdio') || process.env.CANVAS_MCP_TRANSPORT === 'stdio';
 const START_TIME = new Date().toISOString();
+const PORT_PROBLEM_EXIT = 43; // supervisor.js waits longer before it tries again
 
 // The last few hundred log lines (secrets already removed) feed "Recent problems" on the status page.
 const recent = [];
@@ -229,7 +230,7 @@ async function main() {
 
   if (AUTH_ENABLED) {
     const resourceUrl = new URL(`${PUBLIC_URL}/mcp`);
-    auth = createOAuthProvider({ password: MCP_PASSWORD, storePath: OAUTH_STORE_PATH, historyPath: path.join(DIR, 'login-history.json'), totpSecret: TOTP_SECRET, resourceUrl: resourceUrl.href, onLogin: securityAlert });
+    auth = createOAuthProvider({ password: MCP_PASSWORD, storePath: OAUTH_STORE_PATH, historyPath: path.join(DIR, 'login-history.json'), totpSecret: TOTP_SECRET, resourceUrl: resourceUrl.href, onLogin: securityAlert, log });
     app.use(mcpAuthRouter({
       provider: auth.provider,
       issuerUrl: new URL(PUBLIC_URL),
@@ -296,7 +297,10 @@ async function main() {
     const { hostname, state, version } = req.body || {};
     const name = String(hostname || '').slice(0, 100);
     if (name && name !== os.hostname()) members.set(name, { hostname: name, state: String(state || 'standby').slice(0, 20), version: String(version || '').slice(0, 20), last_seen: new Date().toISOString() });
-    res.json({ hostname: os.hostname(), pid: process.pid, startedAt: START_TIME, version: VERSION });
+    // A standby fetches the sign-ins only when this changes.
+    let store = null;
+    try { store = crypto.createHash('sha256').update(fs.readFileSync(OAUTH_STORE_PATH)).digest('hex'); } catch { /* none yet */ }
+    res.json({ hostname: os.hostname(), pid: process.pid, startedAt: START_TIME, version: VERSION, store });
   });
 
   app.get('/internal/cluster', requireClusterSecret, (_req, res) => res.json({ members: clusterList() }));
@@ -311,11 +315,11 @@ async function main() {
   app.post('/internal/prune', requireClusterSecret, (_req, res) => res.json(auth ? auth.prune() : { removed_apps: 0, removed_tokens: 0 }));
 
   app.get('/internal/handoff', requireClusterSecret, (_req, res) => {
-    try {
-      res.type('application/json').send(fs.readFileSync(OAUTH_STORE_PATH, 'utf8'));
-    } catch {
-      res.json({ clients: {}, refreshTokens: {}, accessTokens: {} });
-    }
+    // No sign-ins here is not the same as nobody signed in: an empty answer would wipe the other computer's good copy.
+    let store = null;
+    try { store = loadStore(OAUTH_STORE_PATH, log); } catch (e) { log(`could not read the sign-ins: ${e.message}`); }
+    if (store) res.json(store);
+    else res.status(503).json({ error: 'no_sign_ins_here' });
   });
 
   // A request can name the computer it is meant for. When two computers share the public address it can land on
@@ -350,7 +354,13 @@ async function main() {
     ? { ok: true, tools: registry.length, auth_enabled: AUTH_ENABLED, version: VERSION, profile: cfg.profile }
     : { ok: true, tools: registry.length }));
 
-  app.listen(PORT, HOST, () => {
+  app.listen(PORT, HOST, (err) => {
+    if (err) {
+      log(err.code === 'EADDRINUSE'
+        ? `Can't start: port ${PORT} is already used by another program, most likely an older copy of this server. Stop it (canvas-lms-mcp-remote stop, or restart the computer), or set CANVAS_MCP_PORT to another number.`
+        : `Can't start: could not listen on ${HOST}:${PORT} (${err.message})`);
+      process.exit(PORT_PROBLEM_EXIT);
+    }
     log(`ready on http://${HOST}:${PORT}/mcp`);
     // Only the computer that is serving runs this, so phone alerts are never sent twice.
     if (cfg.token && cfg.api) alerts = startAlerts({ canvas: built.canvas, log, baseUrl: cfg.base });
