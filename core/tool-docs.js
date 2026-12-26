@@ -6,7 +6,7 @@ const GENERIC = new Set(['Canvas ID (numeric string)', 'Canvas course ID', 'Max 
 
 // Shared explanations for parameters that appear on many tools.
 export const COMMON_PARAMS = {
-  course_id: 'Course ID such as "12345" (from list_courses), or the name or code of an active course, such as "Biology" or "BIO 101".',
+  course_id: 'Course ID from list_courses, or an active course\'s name or code, such as "BIO 101".',
   assignment_id: 'Assignment ID (numeric string). Get it from list_assignments or list_upcoming_assignments.',
   topic_id: 'Discussion topic ID (numeric string). Get it from list_topics.',
   entry_id: 'Discussion entry ID (numeric string). Get it from get_full_topic_view or list_entries.',
@@ -27,8 +27,8 @@ export const COMMON_PARAMS = {
   export_id: 'Content export ID returned by create_content_export.',
   tool_id: 'External tool ID (numeric string). Get it from list_external_tools.',
   media_id: 'Media object ID, e.g. "m-abc123". Get it from list_media_objects.',
-  limit: 'Maximum number of items to return (one page of results). Smaller is faster.',
-  page: 'Which page of results to show, starting at 1. Use it when a result says there are more.',
+  limit: 'Most items to return.',
+  page: 'Page of results, from 1, when a result says there are more.',
   search_term: 'Optional text filter on names or titles (at least 2 characters, case-insensitive).',
   dest_dir: 'Folder to save into: the server\'s download folder (CANVAS_DOWNLOAD_DIR) or a folder inside it, such as "week1". Anywhere else is refused. Leave it out to use the download folder itself.',
   file_path: 'Absolute path of the local file to upload, e.g. "C:/Users/me/essay.pdf".',

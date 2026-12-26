@@ -33,6 +33,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "mutate": "node scripts/mutate.mjs",
     "start": "node supervisor.js",
     "serve": "node index.js",
     "test": "node --test"
